@@ -3,6 +3,7 @@ package io.xflow.ui
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,14 +61,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import io.xflow.data.Item
+import io.xflow.data.ItemImages
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -310,45 +317,86 @@ private fun BookmarkCard(
             CardDefaults.cardColors()
         },
     ) {
-        Column(Modifier.padding(14.dp)) {
-            Text(
-                text = item.title ?: item.url,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "${item.host} · ${formatDate(item.createdAt)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            // 抓取到的描述放在这里 —— 这是元数据抓取最直接的可见产物
-            item.excerpt?.takeIf { it.isNotBlank() }?.let { snippet ->
-                Spacer(Modifier.height(6.dp))
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+            FaviconBadge(item)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
                 Text(
-                    text = snippet,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = item.title ?: item.url,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            val badges = buildList {
-                item.collections.take(2).forEach { add("▸ $it") }
-                item.tags.take(4).forEach { add("#$it") }
-            }
-            if (badges.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = badges.joinToString("   "),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = "${item.host} · ${formatDate(item.createdAt)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // 抓取到的描述放在这里 —— 这是元数据抓取最直接的可见产物
+                item.excerpt?.takeIf { it.isNotBlank() }?.let { snippet ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = snippet,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val badges = buildList {
+                    item.collections.take(2).forEach { add("▸ $it") }
+                    item.tags.take(4).forEach { add("#$it") }
+                }
+                if (badges.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = badges.joinToString("   "),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+        }
+    }
+}
+
+/**
+ * 列表里的站点图标。
+ *
+ * 用 [AsyncImage] 而不是 `SubcomposeAsyncImage` —— 后者会在每一行开一个子组合，
+ * 几百个 favicon 的滚动场景会明显拖慢帧率。字母兑底放在图下面，加载成功后取掉。
+ */
+@Composable
+private fun FaviconBadge(item: Item, size: Dp = 28.dp) {
+    val url = ItemImages.faviconUrl(item)
+    var loaded by remember(url) { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!loaded) {
+            Text(
+                text = ItemImages.initials(item),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (url != null) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(4.dp),
+                onSuccess = { loaded = true },
+            )
         }
     }
 }
@@ -479,6 +527,19 @@ private fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // 封面只在详情页出现：列表保持密度，一屏能看 8~10 条
+            ItemImages.coverUrl(current)?.let { cover ->
+                AsyncImage(
+                    model = cover,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(MaterialTheme.shapes.large)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                )
+            }
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
