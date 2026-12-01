@@ -325,6 +325,16 @@ private fun BookmarkCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // 抓取到的描述放在这里 —— 这是元数据抓取最直接的可见产物
+            item.excerpt?.takeIf { it.isNotBlank() }?.let { snippet ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = snippet,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             val badges = buildList {
                 item.collections.take(2).forEach { add("▸ $it") }
                 item.tags.take(4).forEach { add("#$it") }
@@ -645,6 +655,7 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     vm.clearToken()
                     token = ""
                 }) { Text("清除 PAT", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = vm::fillMissingMetadata) { Text("补全缺失的元数据") }
             }
 
             settings.lastSyncAt?.let {

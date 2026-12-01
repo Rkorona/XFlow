@@ -19,13 +19,42 @@
 | Android：本地镜像（SQLite）+ 列表/搜索/集合筛选 | ✅ |
 | Android：详情/编辑（标题、摘要、标签、集合） | ✅ |
 | Android：与 GitHub 仓库双向同步 | ✅ 代码完成，**待你配 PAT 后实测** |
-| 协议层单测（请求形状、304、冲突、限额红线） | ✅ 18 个用例 |
+| Android：元数据抓取（标题 / 描述 / OG 图 / favicon） | ✅ 已在真机验证 |
+| 协议层 + 解析层单测 | ✅ 44 个用例 |
 | 桌面 / 移动浏览器 MV3 扩展 | ⬜ 未做（下一步） |
-| 元数据抓取（标题、OG 图、正文） | ⬜ 未做，现在分享进来的条目只有 URL |
+| 封面图 / favicon 的界面渲染 | ⬜ 已存进库，还没画出来 |
 
 ---
 
-## 设计要点（详见 ADR 0002）
+## 元数据抓取
+
+分享进来时只有 URL，标题/描述/封面由客户端抓。
+
+**为什么在客户端抓**：没有服务器（ADR 0002 的约束）；单条抓取成本很低，用 WorkManager 跑就行。
+
+**三个真实世界的坑，都写了测试：**
+
+1. **编码** —— 中文站大量还是 GBK/GB18030。按 UTF-8 硬解会得到一屏乱码标题。
+   顺序是：`Content-Type` 里的 charset → 前 4KB 字节里的 `<meta charset>` → 最后才回落 UTF-8。
+   并把 `gb2312`/`gbk` 统一按 `GB18030`（超集）解码，避免丢字。
+2. **体积** —— 页面可能有几十 MB，只读前 **512KB** 就够 `<head>` 用了。
+3. **相对链接** —— `og:image` 常写成 `/img/a.png`，必须按**跟随重定向之后的最终 URL** 解析；
+   同时支持 `<base href>`。
+
+**解析优先级**：OpenGraph > Twitter Card > 普通 `meta` / `<title>`。
+（`<title>` 常带站名后缀，所以放最后。）
+
+**两条不能违反的纪律：**
+
+- **只填空字段**，绝不覆盖用户手写的标题。抓取期间用户编辑过这条（`updatedAt` 变了）就整体放弃。
+- **抓完一定跑一次同步**，否则新标题要等下一个同步周期才推上去。
+
+队列存在 SQLite 的 `pending_meta` 表里，所以进程被杀了抓取也不会丢。
+失败重试 3 次后放弃，并记 `meta_done = 1` 避免每次都被反复重排。
+
+存量条目可以在「同步设置 → 补全缺失的元数据」里补。
+
+---
 
 **入口**：Android 端的通用入口是**分享目标** —— Chrome / Firefox / Quetta 的分享菜单都能走。
 移动端浏览器扩展只覆盖 Firefox 那一小撮用户，所以不是主力路径。
@@ -73,10 +102,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:testDebugUnitTest
 ```
 
-测试覆盖两部分：
+测试覆盖三部分：
 - `CanonicalizerTest` —— 逐条比对 `docs/spec/canonicalize-v1.tsv`，保证三端 ID 算法一致
 - `GitHubClientTest` —— 用 MockWebServer 验证请求形状：一次推送只有 3 个内容创建请求、
   内容内联而不是逐个 create blob、304 识别、422 走重试、`force: false`
+- `PageParserTest` / `PageFetcherTest` —— 元数据解析：实体转义、单引号属性、
+  `<base href>`、GBK 解码、512KB 截断、重定向后的相对图片、内网地址拦截
 
 ---
 
@@ -106,7 +137,12 @@ app/src/main/kotlin/io/xflow/
 │   ├── Canonicalizer.kt          canonicalize v1 + 条目 ID（冻结的规则）
 │   ├── Item.kt                   采集载荷模型，保留未知字段
 │   ├── Settings.kt               配置 + Keystore 加密的 PAT
-│   ├── Store.kt                  SQLite 本地镜像
+│   ├── Store.kt                  SQLite 本地镜像 + 元数据队列
+│   ├── meta/
+│   │   ├── PageMeta.kt           元数据模型
+│   │   ├── PageParser.kt         head 扫描器（纯 JVM，可单测）
+│   │   ├── PageFetcher.kt        HTTP + 编码嗅探 + 体积上限（纯 JVM）
+│   │   └── MetadataWorker.kt     抓取队列消费者
 │   ├── net/GitHubClient.kt       Git Data API（纯 JVM，可单测）
 │   └── sync/
 │       ├── SyncEngine.kt         拉取 / 推送 / LWW 合并
@@ -127,7 +163,8 @@ tools/gen_spec.py                      规范与测试向量的生成器
 
 ## 已知限制
 
-- **没有元数据抓取**：分享进来的条目只有 URL，标题要手动填。下一步要么在客户端抓 OpenGraph，要么以后端抓。
+- **封面图 / favicon 只入库不显示**：数据已经抓到了（`cover` / `favicon` 字段），
+  要画出来需要引入图片加载库，还没做。
 - **正文归档不做**：HTML 快照会把 Git 仓库撑爆，需要独立的存储（R2/Worker），已留作 v2。
 - **不是实时同步**：后台 WorkManager 最短 15 分钟；前台轮询 5 分钟（条件请求 304 免费）。
 - **提交历史会吵**：每次同步一个 commit。换来的是误删可恢复、改动可审计。

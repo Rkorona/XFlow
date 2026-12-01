@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.xflow.AppContainer
 import io.xflow.data.Item
+import io.xflow.data.meta.MetadataWorker
 import io.xflow.data.sync.SyncEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -146,9 +147,35 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 return@launch
             }
             container.store.upsert(item, dirty = true)
-            _status.value = "已收藏"
+            container.store.enqueueMeta(listOf(item.id))
+            MetadataWorker.enqueue(container.appContext)
+            _status.value = "已收藏，正在抓取标题…"
             reload()
             schedulePush()
+        }
+    }
+
+    /**
+     * 给存量条目补元数据（例如分享进来时标题为空的那些）。
+     * 轮询队列长度只是为了让列表在后台 worker 干完后自己刷新，
+     * 不想为此引入 WorkManager 的 Flow API。
+     */
+    fun fillMissingMetadata() {
+        viewModelScope.launch {
+            val ids = container.store.idsMissingMeta()
+            if (ids.isEmpty()) {
+                _status.value = "没有需要补全的条目"
+                return@launch
+            }
+            container.store.enqueueMeta(ids)
+            MetadataWorker.enqueue(container.appContext)
+            _status.value = "已排入 ${ids.size} 条，后台抓取中…"
+
+            for (attempt in 0 until 30) {
+                delay(2_000)
+                if (container.store.pendingMeta(1).isEmpty()) break
+            }
+            reload()
         }
     }
 

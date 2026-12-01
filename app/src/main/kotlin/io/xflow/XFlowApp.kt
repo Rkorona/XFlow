@@ -8,6 +8,7 @@ import io.xflow.data.sync.SyncEngine
 
 /** 手写容器：项目规模不值得引入 DI 框架。 */
 class AppContainer(context: Context) {
+    val appContext: Context = context.applicationContext
     val settings = Settings(context.applicationContext)
     val store = Store(context.applicationContext)
     val engine = SyncEngine(store, settings)

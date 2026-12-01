@@ -47,7 +47,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
                 device        TEXT,
                 raw           TEXT NOT NULL DEFAULT '{}',
                 blob_sha      TEXT,
-                dirty         INTEGER NOT NULL DEFAULT 0
+                dirty         INTEGER NOT NULL DEFAULT 0,
+                meta_done     INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),
         )
@@ -55,9 +56,19 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         db.execSQL("CREATE INDEX idx_items_canonical ON items(canonical_url)")
         db.execSQL("CREATE TABLE remote_blobs (path TEXT PRIMARY KEY, sha TEXT NOT NULL)")
         db.execSQL("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
+        db.execSQL(
+            "CREATE TABLE pending_meta (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT)",
+        )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE items ADD COLUMN meta_done INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS pending_meta (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT)",
+            )
+        }
+    }
 
     // ---------------------------------------------------------------- 读写
 
@@ -226,6 +237,60 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
+    // ---------------------------------------------------------------- 元数据抓取队列
+
+    suspend fun enqueueMeta(ids: Collection<String>) = write { db ->
+        if (ids.isEmpty()) return@write
+        db.beginTransaction()
+        try {
+            for (id in ids) {
+                db.execSQL("INSERT OR IGNORE INTO pending_meta (id, attempts) VALUES (?, 0)", arrayOf(id))
+                db.execSQL("UPDATE items SET meta_done = 0 WHERE id = ?", arrayOf(id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    suspend fun pendingMeta(limit: Int): List<PendingMeta> = read { db ->
+        db.rawQuery(
+            "SELECT id, attempts FROM pending_meta ORDER BY attempts, rowid LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c ->
+            buildList { while (c.moveToNext()) add(PendingMeta(c.getString(0), c.getInt(1))) }
+        }
+    }
+
+    suspend fun markMetaDone(id: String) = write { db ->
+        db.delete("pending_meta", "id = ?", arrayOf(id))
+        db.update(TABLE_ITEMS, ContentValues().apply { put("meta_done", 1) }, "id = ?", arrayOf(id))
+    }
+
+    /** 重试到 [maxAttempts] 次就放弃，否则同一条会在每次同步时重新排队。 */
+    suspend fun markMetaFailed(id: String, error: String, maxAttempts: Int = 3) = write { db ->
+        db.execSQL(
+            "UPDATE pending_meta SET attempts = attempts + 1, last_error = ? WHERE id = ?",
+            arrayOf(error.take(200), id),
+        )
+        val attempts = db.rawQuery("SELECT attempts FROM pending_meta WHERE id = ?", arrayOf(id)).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else maxAttempts
+        }
+        if (attempts >= maxAttempts) {
+            db.delete("pending_meta", "id = ?", arrayOf(id))
+            db.update(TABLE_ITEMS, ContentValues().apply { put("meta_done", 1) }, "id = ?", arrayOf(id))
+        }
+    }
+
+    /** 给"补全元数据"用：从来没抓过、且标题还是空的条目。 */
+    suspend fun idsMissingMeta(limit: Int = 500): List<String> = read { db ->
+        db.rawQuery(
+            "SELECT id FROM items WHERE deleted = 0 AND meta_done = 0 " +
+                "AND (title IS NULL OR TRIM(title) = '') ORDER BY created_at DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+    }
+
     // ---------------------------------------------------------------- 内部
 
     private suspend fun <T> read(block: (SQLiteDatabase) -> T): T =
@@ -288,8 +353,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
 
     companion object {
         private const val DB_NAME = "xflow.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val TABLE_ITEMS = "items"
         private const val TABLE_REMOTE_BLOBS = "remote_blobs"
     }
 }
+
+/** 待抓取元数据的队列项。 */
+data class PendingMeta(val id: String, val attempts: Int)

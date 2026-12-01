@@ -7,7 +7,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import io.xflow.data.Item
-import io.xflow.data.sync.SyncWorker
+import io.xflow.data.meta.MetadataWorker
 import kotlinx.coroutines.launch
 
 /**
@@ -49,7 +49,10 @@ class ShareTargetActivity : ComponentActivity() {
                 container.store.get(item.id) != null -> toast("已在收藏中")
                 else -> {
                     container.store.upsert(item, dirty = true)
-                    SyncWorker.enqueueDebounced(this@ShareTargetActivity)
+                    // 先抓元数据，再由 worker 自己触发同步 —— 这样 title/cover
+                    // 和这条书签一起进同一个 commit，而不是先推一条光秃 URL。
+                    container.store.enqueueMeta(listOf(item.id))
+                    MetadataWorker.enqueue(this@ShareTargetActivity)
                     toast("已收藏")
                 }
             }
