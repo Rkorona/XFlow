@@ -117,17 +117,15 @@ class GitHubClient(
      *
      * 内联 `content` 是关键：**不要**为每个文件单独调 create blob，
      * 否则 500 次/小时的"内容创建"限额会被秒杀（ADR D7 红线）。
+     *
+     * `content == null` 表示**删除**该路径 —— Git 树里给 `sha: null` 即可。
      */
-    fun createTree(baseTree: String?, files: Map<String, String>): String {
+    fun createTree(baseTree: String?, files: Map<String, String?>): String {
         val tree = JSONArray()
         files.forEach { (path, content) ->
-            tree.put(
-                JSONObject()
-                    .put("path", path)
-                    .put("mode", "100644")
-                    .put("type", "blob")
-                    .put("content", content),
-            )
+            val entry = JSONObject().put("path", path).put("mode", "100644").put("type", "blob")
+            if (content == null) entry.put("sha", JSONObject.NULL) else entry.put("content", content)
+            tree.put(entry)
         }
         val payload = JSONObject().put("tree", tree).apply {
             // baseTree == null → 仓库首个 commit，tree 就是完整内容

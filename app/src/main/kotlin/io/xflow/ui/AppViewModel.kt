@@ -13,12 +13,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 data class ListFilter(
     val query: String = "",
     val collection: String? = null,
     val tag: String? = null,
 )
+
+/** [aged]：超过安全期（默认 30 天）的墓碑；[total]：全部已推送的墓碑。 */
+data class Purgeable(val total: Int = 0, val aged: Int = 0)
 
 class AppViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -178,6 +183,28 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             reload()
         }
     }
+
+    /** 可清理的墓碑条数：`aged` 是超过安全期的，`total` 是全部。 */
+    suspend fun purgeable(): Purgeable = Purgeable(
+        total = container.store.countTombstones(),
+        aged = container.store.countDeletedOlderThan(cutoffIso(SyncEngine.DEFAULT_PURGE_DAYS)),
+    )
+
+    /** 从仓库里真正删掉已删除项（ADR D6 补充）。`days = 0` 表示不分年龄全部清理。 */
+    fun purgeDeleted(days: Int = SyncEngine.DEFAULT_PURGE_DAYS) {
+        viewModelScope.launch {
+            _status.value = "清理中…"
+            _status.value = when (val outcome = container.engine.purgeDeleted(days)) {
+                is SyncEngine.Outcome.UpToDate -> "没有需要清理的已删除项"
+                is SyncEngine.Outcome.Synced -> "已从仓库清理 ${outcome.pushed} 条已删除项"
+                is SyncEngine.Outcome.Failure -> "清理失败：${outcome.message}"
+            }
+            reload()
+        }
+    }
+
+    private fun cutoffIso(days: Int): String =
+        Instant.now().minus(days.toLong(), ChronoUnit.DAYS).toString()
 
     fun save(
         item: Item,

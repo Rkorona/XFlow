@@ -1,0 +1,109 @@
+package io.xflow.data
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ItemTest {
+
+    private fun sample(): Item = Item.create(
+        url = "https://example.com/post?utm_source=x",
+        title = "标题",
+        excerpt = "描述",
+        tags = listOf("rust", "async"),
+        collections = listOf("engineering"),
+        source = "test",
+        device = "test-device",
+    ).copy(cover = "https://cdn.example.com/c.png", favicon = "https://cdn.example.com/f.png")
+
+    @Test
+    fun `deleted item is serialised as a minimal tombstone`() {
+        val deleted = sample().withEdits(deleted = true)
+        val json = JSONObject(deleted.toJson())
+
+        assertTrue(json.getBoolean("deleted"))
+        assertEquals(deleted.id, json.getString("id"))
+        assertEquals(deleted.canonicalUrl, json.getString("canonical_url"))
+        assertEquals(Canonicalizer.ID_ALGO, json.getInt("id_algo"))
+        assertEquals(SYNC_SCHEMA, json.getInt("schema"))
+
+        // 墓碑里不应该留下任何书签内容 —— 否则翻仓库时死条目看着还像活的
+        for (key in listOf("title", "excerpt", "cover", "favicon", "tags", "collections", "url", "source")) {
+            assertFalse("墓碑不该包含 $key", json.has(key))
+        }
+    }
+
+    @Test
+    fun `tombstone is much smaller than a live item`() {
+        val live = sample().toJson()
+        val tombstone = sample().withEdits(deleted = true).toJson()
+        assertTrue(
+            "墓碑应当明显更小：live=${live.length} tombstone=${tombstone.length}",
+            tombstone.length < live.length / 2,
+        )
+    }
+
+    @Test
+    fun `live item keeps every field`() {
+        val json = JSONObject(sample().toJson())
+        assertFalse(json.getBoolean("deleted"))
+        assertEquals("标题", json.getString("title"))
+        assertEquals("描述", json.getString("excerpt"))
+        assertEquals("https://cdn.example.com/c.png", json.getString("cover"))
+        assertEquals(2, json.getJSONArray("tags").length())
+        assertTrue(json.has("url"))
+    }
+
+    @Test
+    fun `tombstone round trips through fromJson`() {
+        val deleted = sample().withEdits(deleted = true)
+        val parsed = Item.fromJson(deleted.toJson())
+
+        assertEquals(deleted.id, parsed.id)
+        assertTrue(parsed.deleted)
+        assertEquals("url 应当回落到 canonical_url", deleted.canonicalUrl, parsed.url)
+        assertNull(parsed.title)
+        assertEquals(deleted.updatedAt, parsed.updatedAt)
+    }
+
+    @Test
+    fun `unknown fields written by other clients survive an edit`() {
+        val remote = """
+            {
+              "schema": 1,
+              "id": "2dce0a4c5044",
+              "id_algo": 1,
+              "url": "https://example.com/a",
+              "canonical_url": "https://example.com/a",
+              "created_at": "2026-01-01T00:00:00Z",
+              "updated_at": "2026-01-01T00:00:00Z",
+              "extra": { "highlight": "选中的那句话", "scroll": 0.4 },
+              "future_field": 42
+            }
+        """.trimIndent()
+
+        val parsed = Item.fromJson(remote)
+        val json = JSONObject(parsed.withEdits(title = "新标题").toJson())
+
+        assertEquals("选中的那句话", json.getJSONObject("extra").getString("highlight"))
+        assertEquals(42, json.getInt("future_field"))
+        assertEquals("新标题", json.getString("title"))
+    }
+
+    @Test
+    fun `withEdits bumps updatedAt but keeps createdAt`() {
+        val item = sample()
+        Thread.sleep(1100) // updatedAt 是秒级精度
+        val edited = item.withEdits(title = "改过的标题")
+        assertEquals(item.createdAt, edited.createdAt)
+        assertTrue(edited.updatedAt > item.updatedAt)
+        assertEquals("改过的标题", edited.title)
+    }
+
+    private companion object {
+        const val SYNC_SCHEMA = 1
+    }
+}

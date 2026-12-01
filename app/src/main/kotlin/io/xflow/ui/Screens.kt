@@ -41,6 +41,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import io.xflow.data.Item
 import io.xflow.data.ItemImages
+import io.xflow.data.sync.SyncEngine
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -633,6 +635,10 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     var branch by remember { mutableStateOf(settings.branch) }
     var device by remember { mutableStateOf(settings.device) }
     var token by remember { mutableStateOf("") }
+    var purgeable by remember { mutableStateOf(Purgeable()) }
+    var confirmPurge by remember { mutableStateOf<Int?>(null) } // 待确认的天数：30 或 0
+
+    LaunchedEffect(Unit) { purgeable = vm.purgeable() }
 
     BackHandler(onBack = onBack)
 
@@ -723,6 +729,35 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 Text("上次同步：$it", style = MaterialTheme.typography.bodySmall)
             }
 
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
+            Text("已删除项", style = MaterialTheme.typography.labelMedium)
+            Text(
+                text = when {
+                    purgeable.total == 0 ->
+                        "没有墓碑。删除书签时会先在仓库里留一条空记录，" +
+                            "这样其它设备才能分辨这是「删除」而不是「本地丢失」。"
+                    purgeable.aged > 0 ->
+                        "仓库里有 ${purgeable.total} 条墓碑，其中 ${purgeable.aged} 条已超过 30 天。"
+                    else ->
+                        "仓库里有 ${purgeable.total} 条墓碑（都是 30 天内删的）。" +
+                            "等一段时间再清才安全 —— 除非你确定所有设备都同步过了。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = { confirmPurge = SyncEngine.DEFAULT_PURGE_DAYS },
+                    enabled = purgeable.aged > 0,
+                ) { Text("清理 ${purgeable.aged} 条（超过 30 天）") }
+                if (purgeable.total > purgeable.aged) {
+                    TextButton(onClick = { confirmPurge = 0 }) {
+                        Text("全部清理 ${purgeable.total} 条", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
             Surface(shape = MaterialTheme.shapes.medium, tonalElevation = 2.dp) {
                 Column(Modifier.padding(12.dp)) {
                     Text("仓库结构", style = MaterialTheme.typography.labelMedium)
@@ -737,6 +772,40 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    val purgeDays = confirmPurge
+    if (purgeDays != null) {
+        val count = if (purgeDays == 0) purgeable.total else purgeable.aged
+        AlertDialog(
+            onDismissRequest = { confirmPurge = null },
+            title = { Text("从仓库里删除这 $count 条？") },
+            text = {
+                Text(
+                    "会真正删掉 items/ 下对应的文件。App 里看不到了，但 git 历史里还在。\n\n" +
+                        if (purgeDays == 0) {
+                            "这是「全部清理」，**不**检查安全期。唯一会把它们重新推回来的情况：" +
+                                "另一台设备上还有这些条目的未推送改动。确定所有设备（手机 + 各浏览器的扩展）" +
+                                "都同步过再点。"
+                        } else {
+                            "只清超过 30 天的，这时「另一台设备还有未推送改动」的窗口基本不可能还在。" +
+                                "如果你有设备长期离线，先把那边同步一次。"
+                        },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmPurge = null
+                        vm.purgeDeleted(purgeDays)
+                        purgeable = Purgeable()
+                    },
+                ) { Text("清理") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmPurge = null }) { Text("取消") }
+            },
+        )
     }
 }
 

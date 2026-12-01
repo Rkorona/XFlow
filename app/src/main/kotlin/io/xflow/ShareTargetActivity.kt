@@ -44,9 +44,12 @@ class ShareTargetActivity : ComponentActivity() {
                 )
             }.getOrNull()
 
+            // 注意要排除墓碑：删掉的链接必须能从分享入口重新收藏回来
+            val existing = item?.let { container.store.get(it.id) }
+
             when {
                 item == null -> toast("这个链接无法收藏")
-                container.store.get(item.id) != null -> toast("已在收藏中")
+                existing != null && !existing.deleted -> toast("已在收藏中")
                 else -> {
                     container.store.upsert(item, dirty = true)
                     // 先抓元数据，再由 worker 自己触发同步 —— 这样 title/cover

@@ -63,7 +63,8 @@ data class Item(
         o.put("deleted", deleted)
         o.put("source", source)
         o.put("device", device)
-        return o.toString(2)
+        // 墓碑只保留“这是哪条、什么时候删的”，不把书签内容留在仓库里冒充活条目
+        return if (deleted) minimalTombstone(o).toString(2) else o.toString(2)
     }
 
     fun withEdits(
@@ -150,6 +151,19 @@ data class Item(
 private fun JSONObject.putNullable(key: String, value: String?) {
     if (value == null) put(key, JSONObject.NULL) else put(key, value)
 }
+
+/** 墓碑里保留的字段：足以定位和按时间比较，不包含任何正文。 */
+private val TOMBSTONE_KEYS = listOf(
+    "schema", "id", "id_algo", "canonical_url", "created_at", "updated_at", "device",
+)
+
+private fun minimalTombstone(full: JSONObject): JSONObject =
+    JSONObject().apply {
+        for (key in TOMBSTONE_KEYS) {
+            if (full.has(key) && !full.isNull(key)) put(key, full.get(key))
+        }
+        put("deleted", true)
+    }
 
 private fun JSONObject.strOrNull(key: String): String? =
     if (!has(key) || isNull(key)) null else optString(key).ifBlank { null }

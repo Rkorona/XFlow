@@ -291,6 +291,33 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
     }
 
+    /**
+     * 可清理的墓碑：已删除、**没有待推送改动**、且比 cutoff 更早。
+     *
+     * `dirty = 0` 很关键 —— 刚删还没推上去的墓碑不能清，否则下次推送会把它又建出来。
+     */
+    suspend fun deletedOlderThan(cutoffIso: String, limit: Int = 2000): List<Item> = read { db ->
+        db.rawQuery(
+            "SELECT * FROM items WHERE deleted = 1 AND dirty = 0 AND updated_at < ? " +
+                "ORDER BY updated_at LIMIT ?",
+            arrayOf(cutoffIso, limit.toString()),
+        ).use { c -> buildList { while (c.moveToNext()) add(c.toItem()) } }
+    }
+
+    suspend fun countDeletedOlderThan(cutoffIso: String): Int = read { db ->
+        db.rawQuery(
+            "SELECT COUNT(*) FROM items WHERE deleted = 1 AND dirty = 0 AND updated_at < ?",
+            arrayOf(cutoffIso),
+        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+    }
+
+    /** 所有已推送的墓碑（不限制年龄），用于“全部清理”。 */
+    suspend fun countTombstones(): Int = read { db ->
+        db.rawQuery("SELECT COUNT(*) FROM items WHERE deleted = 1 AND dirty = 0", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
     // ---------------------------------------------------------------- 内部
 
     private suspend fun <T> read(block: (SQLiteDatabase) -> T): T =

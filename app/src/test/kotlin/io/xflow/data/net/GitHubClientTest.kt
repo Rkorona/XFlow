@@ -95,6 +95,32 @@ class GitHubClientTest {
     }
 
     @Test
+    fun `createTree with null content deletes the path`() {
+        enqueueJson("""{"sha":"new-tree"}""")
+
+        client.createTree(
+            baseTree = "base-tree",
+            files = mapOf(
+                "items/3f/3fa8c1d2e4b5.json" to null,
+                "items/3f/3f07ab99c2de.json" to """{"id":"3f07ab99c2de"}""",
+            ),
+        )
+
+        val payload = JSONObject(server.takeRequest().body.readUtf8())
+        val tree = payload.getJSONArray("tree")
+        assertEquals(2, tree.length())
+
+        val deletion = tree.getJSONObject(0)
+        assertEquals("items/3f/3fa8c1d2e4b5.json", deletion.getString("path"))
+        assertTrue("删除靠 sha:null（Git Data API 的语义）", deletion.isNull("sha"))
+        assertFalse(deletion.has("content"))
+
+        val write = tree.getJSONObject(1)
+        assertTrue(write.has("content"))
+        assertFalse(write.has("sha"))
+    }
+
+    @Test
     fun `first commit omits base_tree`() {
         enqueueJson("""{"sha":"root-tree"}""")
         client.createTree(baseTree = null, files = mapOf("items/3f/3fa8c1d2e4b5.json" to "{}"))

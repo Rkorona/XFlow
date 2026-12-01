@@ -104,3 +104,25 @@ test('stableStringify ignores key order', () => {
   assert.equal(stableStringify({ b: 1, a: 2 }), stableStringify({ a: 2, b: 1 }));
   assert.notEqual(stableStringify({ a: 1 }), stableStringify({ a: 2 }));
 });
+
+test('a minimal tombstone from the Android client can be un-deleted', async () => {
+  const live = await sample();
+  // Android 端删除时只写这些字段（见 Item.minimalTombstone）
+  const tombstone = {
+    schema: 1,
+    id: live.id,
+    id_algo: 1,
+    canonical_url: live.canonical_url,
+    created_at: live.created_at,
+    updated_at: '2026-06-01T00:00:00Z',
+    deleted: true,
+    device: 'android-sm-s9380',
+  };
+
+  const { item, changed } = mergeItem(tombstone, await sample());
+  assert.equal(item.deleted, false, '重新收藏要取消删除');
+  assert.equal(item.url, URL, '墓碑没有 url，要从新的采集里补上');
+  assert.equal(item.title, 'Async Rust');
+  assert.equal(item.canonical_url, live.canonical_url);
+  assert.ok(changed);
+});

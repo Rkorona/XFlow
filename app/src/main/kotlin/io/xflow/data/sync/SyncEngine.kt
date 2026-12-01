@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.zip.ZipInputStream
 
 /**
@@ -120,7 +121,9 @@ class SyncEngine(
             return true
         }
         if (!local.dirty) {
-            if (local.updatedAt == item.updatedAt && local.rawJson == item.rawJson) return false
+            // 比序列化后的结果而不是原文本：远端可能是旧版客户端写的完整墓碑，
+            // 本地会把它压成最小形式，直接比 raw 字符串会误判成“有变化”。
+            if (local.updatedAt == item.updatedAt && local.toJson() == item.toJson()) return false
             store.upsert(item, dirty = false, blobSha = blobSha)
             return true
         }
@@ -198,6 +201,68 @@ class SyncEngine(
             if (e.status == 409) null else throw e      // 409 = 仓库还没有任何 commit
         }
 
+    /**
+     * 手动清理墓碑：从仓库里**真正删掉**这些文件（ADR D6 的补充决定）。
+     *
+     * 仍然不做自动 GC：没有服务端就无法判定"所有设备都已经看到这条删除"。
+     * 把判断权交给用户，同时用两个条件把风险压到最低：
+     *  - 只清 `dirty = 0` 的墓碑（否则下次推送会把它重新建出来）
+     *  - 只清比 [olderThanDays] 更早的（时间窗足够长，
+     *    "另一台设备还有未推送改动"的窗口基本不可能还在）
+     */
+    suspend fun purgeDeleted(olderThanDays: Int = DEFAULT_PURGE_DAYS): Outcome =
+        withContext(Dispatchers.IO) {
+            val config = settings.config()
+                ?: return@withContext Outcome.Failure("还没配置仓库或 PAT")
+            val cutoff = Instant.now().minus(olderThanDays.toLong(), ChronoUnit.DAYS).toString()
+            val tombstones = store.deletedOlderThan(cutoff)
+            if (tombstones.isEmpty()) return@withContext Outcome.UpToDate
+
+            try {
+                val purged = pushDeletions(clientFactory(config), tombstones, olderThanDays)
+                if (purged > 0) {
+                    store.deleteLocal(tombstones.map { it.id })
+                    settings.lastSyncAt = Item.nowIso()
+                }
+                Outcome.Synced(0, purged)
+            } catch (e: GitHubException) {
+                Outcome.Failure(e.message ?: "GitHub 错误 ${e.status}")
+            } catch (e: Exception) {
+                Outcome.Failure(e.message ?: e.toString())
+            }
+        }
+
+    private suspend fun pushDeletions(
+        client: GitHubClient,
+        tombstones: List<Item>,
+        olderThanDays: Int,
+    ): Int {
+        // content == null 在 Git 树里表示删除该路径
+        val deletions: Map<String, String?> = tombstones.associate { tombstone ->
+            Canonicalizer.repoPathFor(tombstone.id) to null
+        }
+        var attempt = 0
+        while (true) {
+            try {
+                val ref = tryHead(client, etag = null)
+                val head = (ref?.result as? RefResult.Ok)?.sha ?: return 0 // 空仓库，无文件可删
+                val newTree = client.createTree(client.getCommitTreeSha(head), deletions)
+                val commit = client.createCommit(
+                    "xflow: purge ${deletions.size} tombstone(s) older than ${olderThanDays}d",
+                    newTree,
+                    listOf(head),
+                )
+                client.updateRef(commit)
+                store.setKv(KEY_HEAD, commit)
+                store.setKv(KEY_ETAG, null)
+                return deletions.size
+            } catch (e: GitHubException) {
+                if (!e.isConflict || ++attempt >= MAX_PUSH_ATTEMPTS) throw e
+                delay(300L shl attempt)
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- 首次全量
 
     private suspend fun importZipball(client: GitHubClient): Int {
@@ -226,5 +291,8 @@ class SyncEngine(
         private const val KEY_HEAD = "sync.head"
         private const val KEY_ETAG = "sync.etag"
         private const val MAX_PUSH_ATTEMPTS = 5
+
+        /** 墓碑默认保留 30 天。 */
+        const val DEFAULT_PURGE_DAYS = 30
     }
 }
