@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="ui.css" />
+    <title>收藏到 XFlow</title>
+  </head>
+  <body class="popup">
+    <header>
+      <img id="favicon" class="favicon" alt="" hidden />
+      <div class="grow">
+        <h1 id="title">正在读取页面…</h1>
+        <p id="host" class="muted host"></p>
+      </div>
+    </header>
+
+    <p id="description" class="desc muted" hidden></p>
+    <img id="cover" class="cover" alt="" hidden />
+
+    <label>标签（逗号分隔）<input id="tags" placeholder="rust, async" autocomplete="off" /></label>
+    <label>集合（逗号分隔）<input id="collections" placeholder="engineering" autocomplete="off" /></label>
+
+    <button id="save" class="primary">收藏</button>
+
+    <p id="status" class="status"></p>
+
+    <p id="unconfigured" class="notice" hidden>
+      还没配置仓库 —— <a href="#" id="open-options">去设置</a>。现在收藏会先暂存在本地队列里。
+    </p>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

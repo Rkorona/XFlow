@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "XFlow 收藏",
+  "version": "0.1.0",
+  "description": "一键收藏当前页面，数据写在你自己的私有 GitHub 仓库里。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "xflow@rkorona.github",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": ["activeTab", "scripting", "storage", "alarms"],
+  "host_permissions": ["https://api.github.com/*"],
+  "background": {
+    "scripts": ["src/background.js"],
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "收藏到 XFlow",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "options_ui": {
+    "page": "src/options.html",
+    "open_in_tab": true
+  }
+}

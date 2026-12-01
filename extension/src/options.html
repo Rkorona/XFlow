@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="ui.css" />
+    <title>XFlow 设置</title>
+  </head>
+  <body class="options">
+    <h2>XFlow 同步设置</h2>
+    <p class="hint">
+      数据存在一个 <strong>私有</strong> GitHub 仓库里，每条收藏一个 JSON 文件。PAT 只需要
+      <code>Contents: Read and write</code> 权限，并且只授权这一个仓库。
+      不要用 Gist —— secret gist 不是私有的，只是"未列出"。
+    </p>
+
+    <label>仓库 owner<input id="owner" placeholder="Rkorona" autocomplete="off" /></label>
+    <label>仓库名<input id="repo" placeholder="xflow-data" autocomplete="off" /></label>
+    <label>分支<input id="branch" placeholder="main" autocomplete="off" /></label>
+    <label>本机标识（用于冲突决胜）<input id="device" placeholder="pc-firefox" autocomplete="off" /></label>
+    <label>PAT（只保存在本机）<input id="token" type="password" placeholder="github_pat_…" autocomplete="off" /></label>
+
+    <div class="row">
+      <button id="save" class="primary" style="width: auto">保存</button>
+      <button id="test">测试连接</button>
+      <button id="flush">立即推送队列</button>
+      <button id="clear">清空队列</button>
+    </div>
+
+    <p id="status" class="status"></p>
+
+    <h2 style="margin-top: 28px">仓库结构</h2>
+    <p class="hint">
+      <code>items/&lt;id 前 2 位&gt;/&lt;id&gt;.json</code><br />
+      <code>id = sha256(canonical_url)</code> 前 12 位 —— 与 APK 端完全一致，所以同一个页面
+      在两端收藏会落到同一个文件上。<br /><br />
+      一次推送只产生一个 commit：逐条提交会在 17 分钟内打满 GitHub 500 次/小时的
+      内容创建限额。
+    </p>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

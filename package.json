@@ -1,0 +1,10 @@
+{
+  "name": "xflow-tools",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:ext": "node --test extension/test",
+    "build:ext": "node tools/build-ext.mjs",
+    "icons": "python3 tools/gen_icons.py"
+  }
+}

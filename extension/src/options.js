@@ -1,0 +1,98 @@
+import { GitHub } from './github.js';
+import * as queue from './queue.js';
+
+const $ = (id) => document.getElementById(id);
+
+function setStatus(text) {
+  $('status').textContent = text;
+}
+
+function defaultDevice() {
+  const ua = navigator.userAgent;
+  const browser = /Firefox\//.test(ua) ? 'firefox' : 'chrome';
+  const os = /Windows/.test(ua)
+    ? 'win'
+    : /Macintosh|Mac OS/.test(ua)
+      ? 'mac'
+      : /Linux/.test(ua)
+        ? 'linux'
+        : 'pc';
+  return `${os}-${browser}`;
+}
+
+function readForm() {
+  return {
+    owner: $('owner').value.trim(),
+    repo: $('repo').value.trim(),
+    branch: $('branch').value.trim() || 'main',
+    device: $('device').value.trim() || defaultDevice(),
+    token: $('token').value.trim(),
+  };
+}
+
+async function load() {
+  const config = (await queue.getConfig()) ?? {};
+  $('owner').value = config.owner ?? '';
+  $('repo').value = config.repo ?? '';
+  $('branch').value = config.branch ?? 'main';
+  $('device').value = config.device ?? defaultDevice();
+  $('token').value = config.token ?? '';
+  await refreshPending();
+}
+
+async function refreshPending() {
+  const pending = await queue.pendingCount();
+  if (pending > 0) setStatus(`队列中有 ${pending} 条待推送`);
+}
+
+$('save').addEventListener('click', async () => {
+  const config = readForm();
+  if (!config.owner || !config.repo || !config.token) {
+    setStatus('owner / 仓库名 / PAT 都不能为空');
+    return;
+  }
+  await queue.saveConfig(config);
+  setStatus('已保存');
+
+  try {
+    const result = await queue.flush();
+    setStatus(`已保存，推送 ${result.pushed ?? 0} 条（队列剩 ${await queue.pendingCount()} 条）`);
+  } catch (error) {
+    setStatus(`已保存，但推送失败：${error?.message ?? error}`);
+  }
+});
+
+$('test').addEventListener('click', async () => {
+  setStatus('测试中…');
+  try {
+    const info = await new GitHub(readForm()).testConnection();
+    const visibility = info.private ? '私有' : '公开';
+    const branchNote =
+      info.defaultBranch && info.defaultBranch !== readForm().branch
+        ? `，注意默认分支是 ${info.defaultBranch}`
+        : '';
+    setStatus(`连通正常：${info.fullName}，${visibility}，分支 ${info.branch ?? readForm().branch}${branchNote}`);
+  } catch (error) {
+    setStatus(`连不通：${error?.message ?? error}`);
+  }
+});
+
+$('flush').addEventListener('click', async () => {
+  setStatus('推送中…');
+  try {
+    const result = await queue.flush();
+    setStatus(
+      `推送完成：新提交 ${result.pushed ?? 0} 条，无变化 ${result.unchanged ?? 0} 条，` +
+        `队列剩 ${await queue.pendingCount()} 条`,
+    );
+  } catch (error) {
+    setStatus(`推送失败：${error?.message ?? error}`);
+  }
+});
+
+$('clear').addEventListener('click', async () => {
+  await queue.clearPending();
+  setStatus('队列已清空');
+});
+
+load().catch((error) => setStatus(`加载失败：${error?.message ?? error}`));

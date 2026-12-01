@@ -11,3 +11,5 @@ captures/
 *.aab
 *.hprof
 .kotlin/
+dist/
+node_modules/

@@ -21,8 +21,8 @@
 | Android：与 GitHub 仓库双向同步 | ✅ 代码完成，**待你配 PAT 后实测** |
 | Android：元数据抓取（标题 / 描述 / OG 图 / favicon） | ✅ 已在真机验证 |
 | Android：图标与封面渲染 | ✅ 列表 favicon + 详情 16:9 封面 |
-| 协议层 + 解析层单测 | ✅ 54 个用例 |
-| 桌面 / 移动浏览器 MV3 扩展 | ⬜ 未做（下一步） |
+| **浏览器扩展（Chrome / Quetta / Firefox，MV3）** | ✅ 代码完成，**待你装载验收** |
+| 单测 | ✅ Android 54 个 + 扩展 35 个 |
 
 ---
 
@@ -73,6 +73,51 @@
 
 ---
 
+## 浏览器扩展
+
+```bash
+npm run build:ext        # → dist/chrome/ 和 dist/firefox/
+```
+
+然后：
+
+| 浏览器 | 怎么装 |
+|---|---|
+| Chrome / Edge / Quetta / Mises | `chrome://extensions` → 开开发者模式 → 「加载已解压的扩展程序」→ `dist/chrome` |
+| Firefox（桌面 / Android） | `about:debugging#/runtime/this-firefox` → 「临时载入附加组件」→ 选 `dist/firefox/manifest.json` |
+
+配置在扩展的「选项」里（与 APK 的「同步设置」填同一套 owner/仓库/PAT），
+**两边的 `device` 标识要不一样**。
+
+### 为什么扩展不发网络请求
+
+APK 端要自己抓页面（`PageFetcher`），扩展**不用**：页面已经在用户浏览器里渲染好了，
+直接读 DOM 就能拿到
+
+- **登录态后面**的内容（付费文章、内部文档）
+- JS 注入后的 OG 标签（很多 SPA 的 OG 是客户端渲染的）
+- 用户当前选中的文本（存进 `extra.highlight`）和滚动位置
+
+这些正是服务端抓取拿不到的 —— ADR 0002 里说的"扩展端元数据质量代差"就是这个意思。
+
+### 几个实现取舍
+
+- **`grabPage` 必须自包含**：`chrome.scripting.executeScript` 会把它 `toString()` 后注入页面，
+  引用任何模块级变量都会 `ReferenceError`。所以它只负责原样搜集，
+  挑选和解析交给扩展上下文里的纯函数 `extractMeta`（因此可单测）。
+- **先落队列再推送**：收藏这个动作绝不能因为网络/限流失败而丢掉。
+  推送失败就留在 `storage.local` 的队列里，由 `chrome.alarms` 每 5 分钟重试。
+- **一批只产生一个 commit**：连续收藏几条会在同一个 flush 里合并提交
+  （ADR D7 的限额红线）。无变化的条目直接跳过，不产生空 commit。
+- **manifest 两份**：Chrome 用 `background.service_worker`，Firefox 用 event page
+  （`background.scripts` + `type: module`，需要 Firefox 128+）。
+
+扩展没有发布到任何商店，也没有内置任何 PAT —— 只能本机「加载已解压的扩展」。
+
+---
+
+## 设计要点（详见 ADR 0002）
+
 **入口**：Android 端的通用入口是**分享目标** —— Chrome / Firefox / Quetta 的分享菜单都能走。
 移动端浏览器扩展只覆盖 Firefox 那一小撮用户，所以不是主力路径。
 桌面端则相反，扩展才是主力（也是元数据质量最高的入口）。
@@ -116,15 +161,20 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 跑测试：
 
 ```bash
-./gradlew :app:testDebugUnitTest
+./gradlew :app:testDebugUnitTest   # Android：54 个
+npm run test:ext                   # 扩展：35 个
 ```
 
-测试覆盖三部分：
+测试覆盖：
 - `CanonicalizerTest` —— 逐条比对 `docs/spec/canonicalize-v1.tsv`，保证三端 ID 算法一致
 - `GitHubClientTest` —— 用 MockWebServer 验证请求形状：一次推送只有 3 个内容创建请求、
   内容内联而不是逐个 create blob、304 识别、422 走重试、`force: false`
 - `PageParserTest` / `PageFetcherTest` —— 元数据解析：实体转义、单引号属性、
   `<base href>`、GBK 解码、512KB 截断、重定向后的相对图片、内网地址拦截
+- `ItemImagesTest` —— 该加载哪张图、字母兑底
+- 扩展侧同一份 TSV 也跑一遍，另加 `extract`（OG 优先级、相对链接）与
+  `item`（只填空字段的合并、未知字段保留、空操作不产生 commit）与
+  `github`（用假 fetch 验证请求序列与限额红线）
 
 ---
 
@@ -174,6 +224,24 @@ docs/
 └── spec/canonicalize-v1.{json,tsv}     URL 归一化规范 + 测试向量
 
 tools/gen_spec.py                      规范与测试向量的生成器
+
+extension/
+├── manifest.chrome.json / manifest.firefox.json
+├── icons/                        tools/gen_icons.py 生成
+├── src/
+│   ├── canonicalize.js           spec 的 JS 实现（逐条跑 TSV）
+│   ├── item.js                   采集载荷 + 合并规则（只填空字段）
+│   ├── extract.js                grabPage（注入页面）+ extractMeta（纯函数）
+│   ├── github.js                 Git Data API
+│   ├── queue.js                  本地队列 + flush
+│   ├── background.js             service worker
+│   └── popup.html / options.html / ui.css
+└── test/                         node --test
+
+tools/
+├── gen_spec.py                   规范与测试向量（JSON + TSV）
+├── gen_icons.py                  纯标准库 PNG 图标生成
+└── build-ext.mjs                 产出 dist/chrome 与 dist/firefox
 ```
 
 ---
