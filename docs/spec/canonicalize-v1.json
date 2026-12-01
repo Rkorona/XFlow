@@ -1,0 +1,130 @@
+{
+  "spec": "canonicalize",
+  "version": 1,
+  "id_algo": 1,
+  "id_rule": "lowercase(hex(sha256(canonical_url)))[0:12]",
+  "note": "所有客户端必须逐条通过；任何不一致都会导致同一 URL 被重复收藏。",
+  "generated_by": "tools/gen_spec.py",
+  "cases": [
+    {
+      "input": "https://example.com/post?utm_source=x#frag",
+      "canonical": "https://example.com/post",
+      "id": "061128ccde4c"
+    },
+    {
+      "input": "HTTPS://EXAMPLE.COM/Path/",
+      "canonical": "https://example.com/Path",
+      "id": "b6c2a6931da9"
+    },
+    {
+      "input": "https://example.com:443/a",
+      "canonical": "https://example.com/a",
+      "id": "2dce0a4c5044"
+    },
+    {
+      "input": "http://example.com:80/a",
+      "canonical": "http://example.com/a",
+      "id": "5bd48fa66118"
+    },
+    {
+      "input": "https://example.com:8443/a",
+      "canonical": "https://example.com:8443/a",
+      "id": "be01f5935533"
+    },
+    {
+      "input": "https://example.com/a?b=2&a=1",
+      "canonical": "https://example.com/a?a=1&b=2",
+      "id": "051029b6a13f"
+    },
+    {
+      "input": "https://example.com/a?a=2&a=1",
+      "canonical": "https://example.com/a?a=1&a=2",
+      "id": "9b1f257fbd90"
+    },
+    {
+      "input": "https://example.com/a?b=1&b=1&c=3",
+      "canonical": "https://example.com/a?b=1&c=3",
+      "id": "0bcec11709fb"
+    },
+    {
+      "input": "https://example.com/",
+      "canonical": "https://example.com/",
+      "id": "0f115db062b7"
+    },
+    {
+      "input": "https://example.com",
+      "canonical": "https://example.com/",
+      "id": "0f115db062b7"
+    },
+    {
+      "input": "https://example.com/a?fbclid=123&gclid=456",
+      "canonical": "https://example.com/a",
+      "id": "2dce0a4c5044"
+    },
+    {
+      "input": "https://example.com/a?ref=twitter&x=1",
+      "canonical": "https://example.com/a?x=1",
+      "id": "4c70119c7bfd"
+    },
+    {
+      "input": "https://example.com/a?utm_medium=x&utm_campaign=y&id=7",
+      "canonical": "https://example.com/a?id=7",
+      "id": "c0ba1e9ccd88"
+    },
+    {
+      "input": "https://example.com/%7Euser",
+      "canonical": "https://example.com/~user",
+      "id": "ab9c6a86a4b6"
+    },
+    {
+      "input": "https://example.com/a%2Fb",
+      "canonical": "https://example.com/a%2Fb",
+      "id": "1a5c33d5e6c4"
+    },
+    {
+      "input": "https://example.com/a#section",
+      "canonical": "https://example.com/a",
+      "id": "2dce0a4c5044"
+    },
+    {
+      "input": "https://example.com/a?",
+      "canonical": "https://example.com/a",
+      "id": "2dce0a4c5044"
+    },
+    {
+      "input": "https://example.com/a?b=&a=1",
+      "canonical": "https://example.com/a?a=1&b=",
+      "id": "c4d534caa12b"
+    },
+    {
+      "input": "https://sub.example.com/A/b/",
+      "canonical": "https://sub.example.com/A/b",
+      "id": "d5d756287578"
+    },
+    {
+      "input": "https://例子.com/a",
+      "canonical": "https://xn--fsqu00a.com/a",
+      "id": "261eea931078"
+    },
+    {
+      "input": "http://example.com/a",
+      "canonical": "http://example.com/a",
+      "id": "5bd48fa66118"
+    },
+    {
+      "input": "https://example.com/Path",
+      "canonical": "https://example.com/Path",
+      "id": "b6c2a6931da9"
+    },
+    {
+      "input": "https://example.com/path",
+      "canonical": "https://example.com/path",
+      "id": "5faa4bf4918f"
+    },
+    {
+      "input": "https://example.com/a?utm_source=x&b=2&a=1#top",
+      "canonical": "https://example.com/a?a=1&b=2",
+      "id": "051029b6a13f"
+    }
+  ]
+}

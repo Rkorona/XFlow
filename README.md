@@ -1,0 +1,140 @@
+# XFlow
+
+个人用的书签收藏管理器，参照 Raindrop 的形态，**Android 优先**。
+
+数据存在一个**私有 GitHub 仓库**里，不需要服务器、不需要注册、零运维。
+每条收藏是一个 JSON 文件，同步靠 GitHub REST API 的 Git Data API 批量提交。
+
+---
+
+## 当前状态
+
+已完成：
+
+| 部分 | 状态 |
+|---|---|
+| 同步协议（采集载荷 / 仓库布局 / 冲突策略 / 配额预算） | ✅ `docs/adr/0002-sync-via-github-repo.md` |
+| URL 归一化 + 条目 ID 规范 + 测试向量 | ✅ `docs/spec/` + `tools/gen_spec.py` |
+| Android：分享目标（`ACTION_SEND`） | ✅ 已在真机跑通 |
+| Android：本地镜像（SQLite）+ 列表/搜索/集合筛选 | ✅ |
+| Android：详情/编辑（标题、摘要、标签、集合） | ✅ |
+| Android：与 GitHub 仓库双向同步 | ✅ 代码完成，**待你配 PAT 后实测** |
+| 协议层单测（请求形状、304、冲突、限额红线） | ✅ 18 个用例 |
+| 桌面 / 移动浏览器 MV3 扩展 | ⬜ 未做（下一步） |
+| 元数据抓取（标题、OG 图、正文） | ⬜ 未做，现在分享进来的条目只有 URL |
+
+---
+
+## 设计要点（详见 ADR 0002）
+
+**入口**：Android 端的通用入口是**分享目标** —— Chrome / Firefox / Quetta 的分享菜单都能走。
+移动端浏览器扩展只覆盖 Firefox 那一小撮用户，所以不是主力路径。
+桌面端则相反，扩展才是主力（也是元数据质量最高的入口）。
+
+**身份**：`id = sha256(canonical_url)` 前 12 位。
+同一个页面不管从哪台设备、哪个浏览器收藏，都落到同一个文件 —— 去重免费，跨 ID 冲突归零。
+
+**仓库布局**
+
+```
+items/<id 前 2 位>/<id>.json     # 每条收藏一个文件，256 个分片目录
+meta.json
+collections.json
+```
+
+**配额红线**（这决定了整个同步层的写法）
+
+| 限制 | 数值 |
+|---|---|
+| 主限额 | 5,000 请求/小时 |
+| **内容创建限额** | **80/分钟、500/小时** ← 真正的瓶颈 |
+| 304 条件请求 | **不计入配额** |
+
+所以：**一次推送只能有一个 commit**。绝不为每条收藏单独提交，那样 17 分钟就能打满限额。
+实现上一次推送是 3 个内容创建请求（tree / commit / ref），改 1 条和改 100 条一样贵。
+
+**冲突**：同一条记录在两台设备并发编辑时按 `updated_at` 取新（LWW）；
+时间戳相等时按 `device` 字典序决胜，保证两端算出的赢家一致。删除一律软删除（墓碑）。
+
+---
+
+## 构建与安装
+
+```bash
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+需要 Android SDK（`compileSdk 37.1`）。本机 SDK 路径写在 `local.properties` 或环境变量 `ANDROID_HOME`。
+
+跑测试：
+
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+测试覆盖两部分：
+- `CanonicalizerTest` —— 逐条比对 `docs/spec/canonicalize-v1.tsv`，保证三端 ID 算法一致
+- `GitHubClientTest` —— 用 MockWebServer 验证请求形状：一次推送只有 3 个内容创建请求、
+  内容内联而不是逐个 create blob、304 识别、422 走重试、`force: false`
+
+---
+
+## 配置（第一次使用）
+
+1. **建一个私有仓库**（不要用 Gist —— secret gist 不是私有的，只是"未列出"）
+2. 建一个 **fine-grained PAT**：
+   - Repository access：只选这一个仓库
+   - Permissions：`Contents: Read and write`
+   - 有效期建议 1 年
+3. 打开 App → 右上角齿轮 → 填 `owner` / 仓库名 / 分支 / PAT → 「测试连接」→「保存并同步」
+
+PAT 用 Android Keystore 里的 AES-256-GCM 密钥加密后存 SharedPreferences，明文不落盘。
+
+**轮换 PAT**：GitHub 上新建一个 → App 里填新的 → 保存 → 撤销旧的。
+
+---
+
+## 目录结构
+
+```
+app/src/main/kotlin/io/xflow/
+├── XFlowApp.kt                   手写 DI 容器
+├── MainActivity.kt
+├── ShareTargetActivity.kt        ACTION_SEND 分享目标
+├── data/
+│   ├── Canonicalizer.kt          canonicalize v1 + 条目 ID（冻结的规则）
+│   ├── Item.kt                   采集载荷模型，保留未知字段
+│   ├── Settings.kt               配置 + Keystore 加密的 PAT
+│   ├── Store.kt                  SQLite 本地镜像
+│   ├── net/GitHubClient.kt       Git Data API（纯 JVM，可单测）
+│   └── sync/
+│       ├── SyncEngine.kt         拉取 / 推送 / LWW 合并
+│       └── SyncWorker.kt         WorkManager 周期同步
+└── ui/
+    ├── AppViewModel.kt
+    ├── Screens.kt                列表 / 详情 / 设置
+    └── theme/
+
+docs/
+├── adr/0002-sync-via-github-repo.md    同步协议（最重要的文档）
+└── spec/canonicalize-v1.{json,tsv}     URL 归一化规范 + 测试向量
+
+tools/gen_spec.py                      规范与测试向量的生成器
+```
+
+---
+
+## 已知限制
+
+- **没有元数据抓取**：分享进来的条目只有 URL，标题要手动填。下一步要么在客户端抓 OpenGraph，要么以后端抓。
+- **正文归档不做**：HTML 快照会把 Git 仓库撑爆，需要独立的存储（R2/Worker），已留作 v2。
+- **不是实时同步**：后台 WorkManager 最短 15 分钟；前台轮询 5 分钟（条件请求 304 免费）。
+- **提交历史会吵**：每次同步一个 commit。换来的是误删可恢复、改动可审计。
+- **没有全文检索**：现在用 SQL `LIKE`，万条以内够用；需要时再上 FTS4。
+
+## 明确不做
+
+- 自建后端 / 数据库
+- Gist 存数据
+- Accessibility Service 嗅探 URL（Play 政策风险）
