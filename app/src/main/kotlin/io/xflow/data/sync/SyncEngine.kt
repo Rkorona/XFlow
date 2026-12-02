@@ -1,6 +1,8 @@
 package io.xflow.data.sync
 
 import io.xflow.data.Canonicalizer
+import io.xflow.data.Folder
+import io.xflow.data.FolderFile
 import io.xflow.data.Item
 import io.xflow.data.Settings
 import io.xflow.data.Store
@@ -79,7 +81,7 @@ class SyncEngine(
         val head = (ref.result as RefResult.Ok).sha
         val treeSha = client.getCommitTreeSha(head)
         val remote = client.getTree(treeSha)
-            .filter { GitHubClient.isItemPath(it.path) }
+            .filter { GitHubClient.isItemPath(it.path) || it.path == FolderFile.PATH }
             .associate { it.path to it.sha }
 
         val known = store.remoteBlobs()
@@ -90,10 +92,15 @@ class SyncEngine(
             applied = importZipball(client)
         } else {
             val changed = remote.filter { (path, sha) -> known[path] != sha }
-            for ((_, sha) in changed) {
+            for ((path, sha) in changed) {
                 val text = client.getBlobText(sha)
-                val item = runCatching { Item.fromJson(text) }.getOrNull() ?: continue
-                if (applyRemote(item, sha)) applied++
+                if (path == FolderFile.PATH) {
+                    // 收藏夹注册表：与书签同规则逐条 LWW，本地未推送的改动不被覆盖
+                    if (applyRemoteFolderFile(text)) applied++
+                } else {
+                    val item = runCatching { Item.fromJson(text) }.getOrNull() ?: continue
+                    if (applyRemote(item, sha)) applied++
+                }
             }
             // 远端消失（被别的设备硬删）→ 本地跟着删，但保留未推送的改动
             val gone = known.keys - remote.keys
@@ -143,6 +150,38 @@ class SyncEngine(
         return remote.device > local.device
     }
 
+    /**
+     * 合并远端收藏夹注册表（逐条 LWW，与书签同规则）。
+     * 返回是否有任何一条真的改动了本地。
+     */
+    private suspend fun applyRemoteFolderFile(text: String): Boolean {
+        val file = FolderFile.fromJson(text) ?: return false
+        var applied = false
+        for (remote in file.folders) {
+            val local = store.folder(remote.id)
+            val accept = when {
+                local == null -> true
+                !local.dirty ->
+                    // 与条目同理：比序列化结果，避免重复覆盖
+                    !(local.updatedAt == remote.updatedAt && local.toJson() == remote.toJson())
+                else -> remoteWinsFolder(local, remote)
+            }
+            if (accept) {
+                store.upsertFolder(remote, dirty = false)
+                applied = true
+            }
+        }
+        return applied
+    }
+
+    private fun remoteWinsFolder(local: Folder, remote: Folder): Boolean {
+        val l = parseInstant(local.updatedAt)
+        val r = parseInstant(remote.updatedAt)
+        if (l != null && r != null && l != r) return r.isAfter(l)
+        if (local.updatedAt != remote.updatedAt) return remote.updatedAt > local.updatedAt
+        return false
+    }
+
     // ---------------------------------------------------------------- 推送
 
     private suspend fun push(client: GitHubClient): Int {
@@ -154,17 +193,29 @@ class SyncEngine(
 
             // 空仓库：把本地全部推上去，作为首个 commit
             val dirty = if (head == null) store.all() else store.dirty()
-            if (dirty.isEmpty()) return 0
+            val allFolders = store.allFolders()
+            // 收藏夹注册表跟着书签进同一个 commit（D7：一次推送一个 commit）。
+            // 空仓库首次推送时哪怕没有 dirty 也要把注册表建出来。
+            val pushFolders = store.hasDirtyFolders() || (head == null && allFolders.isNotEmpty())
+            if (dirty.isEmpty() && !pushFolders) return 0
 
-            val files = dirty.associate { Canonicalizer.repoPathFor(it.id) to it.toJson() }
-            val ids = dirty.mapTo(HashSet()) { it.id }
+            val files = LinkedHashMap<String, String>()
+            dirty.forEach { files[Canonicalizer.repoPathFor(it.id)] = it.toJson() }
+            if (pushFolders) {
+                files[FolderFile.PATH] = FolderFile.of(allFolders).toJson()
+            }
+            val itemCount = dirty.size
 
             try {
                 val newTree = client.createTree(
                     baseTree = head?.let { client.getCommitTreeSha(it) },
                     files = files,
                 )
-                val message = "xflow: ${files.size} item(s) from ${settings.device}"
+                val message = if (itemCount > 0) {
+                    "xflow: $itemCount item(s) from ${settings.device}"
+                } else {
+                    "xflow: folders from ${settings.device}"
+                }
                 val commit = client.createCommit(
                     message = message,
                     treeSha = newTree,
@@ -174,18 +225,22 @@ class SyncEngine(
 
                 // 取一次新树拿到每个文件的 blob sha：
                 // 否则下次拉取会把自己刚推上去的内容当成"远端变化"再下回来一遍。
-                val idToSha = client.getTree(newTree)
+                val tree = client.getTree(newTree)
+                val idToSha = tree
                     .filter { GitHubClient.isItemPath(it.path) }
                     .mapNotNull { entry ->
                         val id = entry.path.idFromPath() ?: return@mapNotNull null
-                        if (id in ids) id to entry.sha else null
+                        if (dirty.any { it.id == id }) id to entry.sha else null
                     }
                     .toMap()
 
                 store.markClean(idToSha)
+                if (pushFolders) {
+                    store.markFoldersClean(tree.firstOrNull { it.path == FolderFile.PATH }?.sha)
+                }
                 store.setKv(KEY_HEAD, commit)
                 store.setKv(KEY_ETAG, null)     // head 变了，旧 etag 作废
-                return files.size
+                return itemCount
             } catch (e: GitHubException) {
                 // 另一台设备在这期间推过 → ref 非快进，重读 head 再试
                 if (!e.isConflict || ++attempt >= MAX_PUSH_ATTEMPTS) throw e
@@ -270,11 +325,16 @@ class SyncEngine(
         client.downloadZipball().use { zip: ZipInputStream ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (!entry.isDirectory && GitHubClient.isItemPath(entry.name)) {
-                    val text = String(zip.readBytes(), Charsets.UTF_8)
-                    val item = runCatching { Item.fromJson(text) }.getOrNull()
-                    // 走统一的合并逻辑：本地有未推送改动时不能被全量倒入覆盖
-                    if (item != null && applyRemote(item, blobSha = "")) n++
+                if (!entry.isDirectory) {
+                    // zipball 里的路径带仓库根目录前缀，只比文件名
+                    if (entry.name.substringAfterLast('/') == FolderFile.PATH) {
+                        applyRemoteFolderFile(String(zip.readBytes(), Charsets.UTF_8))
+                    } else if (GitHubClient.isItemPath(entry.name)) {
+                        val text = String(zip.readBytes(), Charsets.UTF_8)
+                        val item = runCatching { Item.fromJson(text) }.getOrNull()
+                        // 走统一的合并逻辑：本地有未推送改动时不能被全量倒入覆盖
+                        if (item != null && applyRemote(item, blobSha = "")) n++
+                    }
                 }
                 zip.closeEntry()
             }

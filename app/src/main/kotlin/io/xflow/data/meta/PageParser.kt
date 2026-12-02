@@ -49,6 +49,7 @@ object PageParser {
         var plainDesc: String? = null
         var ogImage: String? = null
         var twImage: String? = null
+        var microImage: String? = null
         var siteName: String? = null
 
         for (tag in META_TAG.findAll(head)) {
@@ -67,6 +68,8 @@ object PageParser {
                 "description" -> plainDesc = plainDesc ?: content
                 "og:image", "og:image:url", "og:image:secure_url" -> ogImage = ogImage ?: content
                 "twitter:image", "twitter:image:src" -> twImage = twImage ?: content
+                // 没有 OpenGraph 的站常见的几种老写法（schema.org microdata / 缩略图）
+                "image", "thumbnail", "thumbnailurl" -> microImage = microImage ?: content
                 "og:site_name" -> siteName = siteName ?: content
             }
         }
@@ -83,7 +86,11 @@ object PageParser {
             ?.take(DESC_MAX)
             ?.takeIf { it.isNotEmpty() }
 
-        val image = (ogImage ?: twImage)?.let { resolve(base, it) }
+        // 优先级：OpenGraph > Twitter Card > <link rel="image_src"> > itemprop/thumbnail。
+        // 故意不拿 apple-touch-icon / favicon 当封面：它们是方形小图，16:9 裁切会很难看，
+        // 没封面时由 UI 用 favicon 画占位封面。
+        val image = (ogImage ?: twImage ?: pickImageSrc(head) ?: microImage)
+            ?.let { resolve(base, it) }
 
         return PageMeta(
             title = title,
@@ -100,6 +107,17 @@ object PageParser {
         val capped = if (html.length > MAX_SCAN) html.substring(0, MAX_SCAN) else html
         val end = HEAD_END.find(capped) ?: return capped
         return capped.substring(0, end.range.last + 1)
+    }
+
+    /** 老式 `<link rel="image_src" href="...">`（Facebook 早期的缩略图约定）。 */
+    private fun pickImageSrc(head: String): String? {
+        for (tag in LINK_TAG.findAll(head)) {
+            val attrs = parseAttrs(tag.groupValues[1])
+            val rel = attrs["rel"]?.lowercase()?.trim() ?: continue
+            if (rel != "image_src") continue
+            attrs["href"]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return null
     }
 
     private fun pickIcon(head: String, base: String): String? {

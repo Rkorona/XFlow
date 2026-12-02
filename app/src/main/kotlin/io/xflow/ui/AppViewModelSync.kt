@@ -1,0 +1,81 @@
+package io.xflow.ui
+
+import androidx.lifecycle.viewModelScope
+import io.xflow.data.meta.MetadataWorker
+import io.xflow.data.sync.SyncEngine
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+// 视图模型：同步、防抖推送与墓碑清理。
+
+// ------------------------------------------------------------ 同步
+
+fun AppViewModel.syncNow(announce: Boolean = true) {
+    if (_syncing.value) return
+    viewModelScope.launch {
+        _syncing.value = true
+        if (announce) _status.value = "同步中…"
+        val outcome = container.engine.sync()
+        _syncing.value = false
+        if (announce) {
+            _status.value = when (outcome) {
+                is SyncEngine.Outcome.UpToDate -> "已是最新，无需同步"
+                is SyncEngine.Outcome.Synced ->
+                    "同步完成：拉取 ${outcome.pulled} 条，推送 ${outcome.pushed} 条"
+                is SyncEngine.Outcome.Failure -> "同步失败：${outcome.message}"
+            }
+        }
+        // 远端新建的条目不经过本机的分享/手动添加流程，没机会进抓取队列；
+        // 每次同步后把缺元数据（无标题或无封面）的条目补排进来。
+        val missingMeta = container.store.idsMissingMeta()
+        if (missingMeta.isNotEmpty()) {
+            container.store.enqueueMeta(missingMeta)
+            MetadataWorker.enqueue(container.appContext)
+        }
+        reload()
+    }
+}
+
+/**
+ * 本地改动后延迟推送 —— ADR D5 要求批量提交，逐条提交会打满
+ * "500 次内容创建/小时"的限额。
+ */
+internal fun AppViewModel.schedulePush() {
+    pushJob?.cancel()
+    pushJob = viewModelScope.launch {
+        delay(AppViewModel.PUSH_DEBOUNCE_MS)
+        if (container.settings.isConfigured) syncNow(announce = false)
+    }
+}
+
+/** App 退到后台时立刻把攒着的改动推上去，不用等防抖。 */
+fun AppViewModel.flushPendingPush() {
+    if (pushJob?.isActive == true) {
+        pushJob?.cancel()
+        if (container.settings.isConfigured) syncNow(announce = false)
+    }
+}
+
+/** 可清理的墓碑条数：`aged` 是超过安全期的，`total` 是全部。 */
+suspend fun AppViewModel.purgeable(): Purgeable = Purgeable(
+    total = container.store.countTombstones(),
+    aged = container.store.countDeletedOlderThan(cutoffIso(SyncEngine.DEFAULT_PURGE_DAYS)),
+)
+
+/** 从仓库里真正删掉已删除项（ADR D6 补充）。`days = 0` 表示不分年龄全部清理。 */
+fun AppViewModel.purgeDeleted(days: Int = SyncEngine.DEFAULT_PURGE_DAYS) {
+    viewModelScope.launch {
+        _status.value = "清理中…"
+        _status.value = when (val outcome = container.engine.purgeDeleted(days)) {
+            is SyncEngine.Outcome.UpToDate -> "没有需要清理的已删除项"
+            is SyncEngine.Outcome.Synced -> "已从仓库清理 ${outcome.pushed} 条已删除项"
+            is SyncEngine.Outcome.Failure -> "清理失败：${outcome.message}"
+        }
+        reload()
+    }
+}
+
+internal fun AppViewModel.cutoffIso(days: Int): String =
+    Instant.now().minus(days.toLong(), ChronoUnit.DAYS).toString()

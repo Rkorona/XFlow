@@ -59,6 +59,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         db.execSQL(
             "CREATE TABLE pending_meta (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT)",
         )
+        createFoldersTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -68,6 +69,24 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
                 "CREATE TABLE IF NOT EXISTS pending_meta (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT)",
             )
         }
+        if (oldVersion < 3) {
+            createFoldersTable(db)
+        }
+    }
+
+    private fun createFoldersTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS folders (
+                id         TEXT PRIMARY KEY,
+                path       TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                deleted    INTEGER NOT NULL DEFAULT 0,
+                dirty      INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
     }
 
     // ---------------------------------------------------------------- 读写
@@ -137,6 +156,51 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
         counts.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
             .map { it.key to it.value }
+    }
+
+    // ---------------------------------------------------------------- 收藏夹
+
+    suspend fun upsertFolder(folder: Folder, dirty: Boolean) = write { db ->
+        db.insertWithOnConflict(
+            TABLE_FOLDERS, null, folder.toFolderValues(dirty), SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    suspend fun folder(id: String): Folder? = read { db ->
+        db.rawQuery("SELECT * FROM folders WHERE id = ?", arrayOf(id)).use { c ->
+            if (c.moveToFirst()) c.toFolder() else null
+        }
+    }
+
+    /** 全部收藏夹，含墓碑（同步合并需要）。 */
+    suspend fun allFolders(): List<Folder> = read { db ->
+        db.rawQuery("SELECT * FROM folders ORDER BY path", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.toFolder()) }
+        }
+    }
+
+    /** 活着的收藏夹（UI 用）。 */
+    suspend fun folders(): List<Folder> = allFolders().filter { !it.deleted }
+
+    suspend fun hasDirtyFolders(): Boolean = read { db ->
+        db.rawQuery("SELECT COUNT(*) FROM folders WHERE dirty = 1", null).use { c ->
+            c.moveToFirst() && c.getInt(0) > 0
+        }
+    }
+
+    /** 推送成功后清掉 dirty，并记下 collections.json 的新 blob sha。 */
+    suspend fun markFoldersClean(collectionsSha: String?) = write { db ->
+        db.update(TABLE_FOLDERS, ContentValues().apply { put("dirty", 0) }, "dirty = 1", null)
+        if (collectionsSha != null) {
+            db.insertWithOnConflict(
+                TABLE_REMOTE_BLOBS, null,
+                ContentValues().apply {
+                    put("path", FolderFile.PATH)
+                    put("sha", collectionsSha)
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+        }
     }
 
     // ---------------------------------------------------------------- 同步支撑
@@ -282,11 +346,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    /** 给"补全元数据"用：从来没抓过、且标题还是空的条目。 */
+    /**
+     * 给"补全元数据"用：从来没抓过、且缺关键字段的条目。
+     *
+     * 标题常由分享端 / 浏览器扩展提前写好 —— 如果只看标题，
+     * 这些条目永远进不了抓取队列，封面和 favicon 就一直是空的。
+     */
     suspend fun idsMissingMeta(limit: Int = 500): List<String> = read { db ->
         db.rawQuery(
             "SELECT id FROM items WHERE deleted = 0 AND meta_done = 0 " +
-                "AND (title IS NULL OR TRIM(title) = '') ORDER BY created_at DESC LIMIT ?",
+                "AND (title IS NULL OR TRIM(title) = '' " +
+                "OR cover IS NULL OR TRIM(cover) = '') ORDER BY created_at DESC LIMIT ?",
             arrayOf(limit.toString()),
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
     }
@@ -378,10 +448,32 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         )
     }
 
+    private fun Folder.toFolderValues(dirty: Boolean) = ContentValues().apply {
+        put("id", id)
+        put("path", path)
+        put("created_at", createdAt)
+        put("updated_at", updatedAt)
+        put("deleted", if (deleted) 1 else 0)
+        put("dirty", if (dirty) 1 else 0)
+    }
+
+    private fun Cursor.toFolder(): Folder {
+        val rawPath = getString(getColumnIndexOrThrow("path"))
+        return Folder(
+            id = getString(getColumnIndexOrThrow("id")),
+            path = rawPath,
+            createdAt = getString(getColumnIndexOrThrow("created_at")),
+            updatedAt = getString(getColumnIndexOrThrow("updated_at")),
+            deleted = getInt(getColumnIndexOrThrow("deleted")) != 0,
+            dirty = getInt(getColumnIndexOrThrow("dirty")) != 0,
+        )
+    }
+
     companion object {
         private const val DB_NAME = "xflow.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val TABLE_ITEMS = "items"
+        private const val TABLE_FOLDERS = "folders"
         private const val TABLE_REMOTE_BLOBS = "remote_blobs"
     }
 }

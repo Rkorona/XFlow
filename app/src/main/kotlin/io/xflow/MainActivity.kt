@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import io.xflow.data.sync.SyncWorker
 import io.xflow.ui.AppViewModel
+import io.xflow.ui.flushPendingPush
 import io.xflow.ui.XFlowRoot
 import io.xflow.ui.theme.XFlowTheme
 

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  XFlow 前景：白色书签 + 青碧流线（书签 × 流同步）。
+  自适应图标安全区：108dp 画布，内容集中在中心 ~60dp 内，
+  四周留足余量给各种遮罩（圆形 / 圆角方 / 花瓣）。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 流线 ×2：穿过书签后方，代表"流的收藏"（青碧，半透明，前后各一条） -->
+    <path
+        android:pathData="M20,58 C32,44 40,70 54,56 C68,42 76,66 88,52"
+        android:strokeColor="#809CF1F0"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- 白色书签（圆角丝带，底部 V 形缺口） -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M42,31 h24 a4,4 0 0 1 4,4 v44.5 a2.5,2.5 0 0 1 -4.02,1.99 L54,71.6 L42.02,81.49 A2.5,2.5 0 0 1 38,79.5 V35 a4,4 0 0 1 4,-4 Z" />
+
+    <!-- 书签上的青碧流线：亮色，压在书签之上制造层次 -->
+    <path
+        android:pathData="M45,52 C48.5,47.5 51,55 54.5,50.5 C58,46 60.5,53 64,48.5"
+        android:strokeColor="#FF006A6A"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- 流线（亮青碧，书签前，连接左右，制造 X 交汇） -->
+    <path
+        android:pathData="M20,63 C31,76 43,64 54,63 C65,62 77,74 88,61"
+        android:strokeColor="#FF9CF1F0"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>
