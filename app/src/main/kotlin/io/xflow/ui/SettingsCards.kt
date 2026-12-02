@@ -3,6 +3,7 @@ package io.xflow.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -95,15 +97,19 @@ internal fun ImportExportCard(onExport: () -> Unit, onImport: (Array<String>) ->
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SyncStatusCard(
-    owner: String,
-    repo: String,
-    branch: String,
-    hasToken: Boolean,
-    syncing: Boolean,
+    draft: SettingsDraft,
+    isTokenSaved: () -> Boolean,
+    isSyncing: () -> Boolean,
     onSaveAndSync: () -> Unit,
     onTestConnection: () -> Unit,
     onSyncNow: () -> Unit,
 ) {
+    // 卡片自己读 draft / syncing：输入或同步状态变化时只重组这一张卡片
+    val owner = draft.owner.value
+    val repo = draft.repo.value
+    val branch = draft.branch.value
+    val hasToken = isTokenSaved() || draft.token.value.isNotBlank()
+    val syncing = isSyncing()
     val configured = owner.isNotBlank() && repo.isNotBlank() && hasToken
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
@@ -206,12 +212,32 @@ internal fun SyncStatusCard(
     }
 }
 
+/**
+ * 设置页的一个分类：分类名 + 一行说明 + 该类下的卡片。
+ *
+ * 说明写「这一类管什么」，让用户不用点开就能判断是不是自己要找的地方；
+ * 分类内部的卡片用 10dp 间距，分类之间由外层 Column 拉开（见 SettingsScreen）。
+ */
 @Composable
-internal fun SettingsSectionTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(horizontal = 4.dp),
-    )
+internal fun SettingsCategory(
+    title: String,
+    description: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        content()
+    }
 }

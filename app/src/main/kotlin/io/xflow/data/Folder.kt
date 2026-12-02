@@ -27,11 +27,17 @@ data class Folder(
     val dirty: Boolean = false,
 ) {
     /** 展示名：路径的最后一段。 */
-    val name: String get() = path.substringAfterLast('/')
+    val name: String = path.substringAfterLast('/')
 
-    /** 父收藏夹 id；根收藏夹为 null。 */
-    val parentId: String?
-        get() = path.takeIf { '/' in it }?.let { idOf(it.substringBeforeLast('/')) }
+    /**
+     * 父收藏夹 id；根收藏夹为 null。
+     *
+     * 构造时算一次而不是 getter —— 它每次都要 SHA-256，而 UI 里到处是
+     * `folders.filter { it.parentId == x }` / `folders.any { it.parentId == x }`，
+     * 用 getter 的话一次重组就能烧掉上千次哈希。
+     */
+    val parentId: String? =
+        path.takeIf { '/' in it }?.let { idOf(it.substringBeforeLast('/')) }
 
     /** 单条记录在 `collections.json` 的 folders 数组里的样子。 */
     fun toJson(): String {

@@ -6,11 +6,13 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarScrollBehavior
@@ -20,14 +22,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.xflow.ui.XFlowMotion
 
 object FloatingNavBarDefaults {
     /** 底部悬浮导航栏占的高度：页面内容 / snackbar 要给它让位。 */
@@ -76,21 +81,32 @@ private fun FloatingNavItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val motion = MaterialTheme.motionScheme
+    val motion = XFlowMotion.specs
     val colors = MaterialTheme.colorScheme
     val label = destination.label
-
     // 宽度 / 底色 / 文字淡入淡出必须同一档速度收尾，否则就会“僵”。
     //
     // M3E expressive 的两组弹簧差得很多：
-    //   defaultSpatial (0.8 / 380)  尾巴拖到 500ms 以上，还带轻微回弹
-    //   defaultEffects (1.0 / 1600) 约 200ms 就完了
+    //   spatial (0.8 / 380)     尾巴拖到 500ms 以上，还带轻微回弹
+    //   effects (1.0 / 1600)    约 200ms 就完了
     // 之前宽度用空间档、颜色/淡入淡出用效果档，于是：文字 200ms 就淡完了，
     // 空胶囊还要再硬缩 300ms —— 那截“空转”就是看上去不自然的来源。
-    // 这里统一用快档：空间 0.6/800（≈250ms，带一点回弹）+ 效果 1.0/3800（≈130ms）。
-    val sizeSpec = motion.fastSpatialSpec<IntSize>()
-    val fadeSpec = motion.fastEffectsSpec<Float>()
-    val colorSpec = motion.fastEffectsSpec<Color>()
+    // 这里统一用快档：spatialFast（≈250ms，带一点回弹）+ fastEffects（≈130ms）。
+    val sizeSpec = motion.spatialFast<IntSize>()
+    val fadeSpec = motion.fadeFast<Float>()
+    val colorSpec = motion.fadeFast<Color>()
+    val interactionSource = remember(destination) { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.965f else 1f,
+        animationSpec = motion.fadeFast(),
+        label = "navItemPressScale",
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.045f else 1f,
+        animationSpec = motion.spatialFast(),
+        label = "navItemIconScale",
+    )
 
     val containerColor by animateColorAsState(
         targetValue = if (selected) colors.primaryContainer else Color.Transparent,
@@ -105,9 +121,18 @@ private fun FloatingNavItem(
 
     Row(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(CircleShape)
             .background(containerColor)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
+                onClick = onClick,
+                interactionSource = interactionSource,
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -116,6 +141,10 @@ private fun FloatingNavItem(
             // 选中时文字可见并承担无障碍名称，未选中时图标自己当名称
             contentDescription = if (selected) null else label,
             tint = contentColor,
+            modifier = Modifier.graphicsLayer {
+                scaleX = iconScale
+                scaleY = iconScale
+            },
         )
         AnimatedVisibility(
             visible = selected,

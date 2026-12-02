@@ -24,6 +24,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,7 +35,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.xflow.data.sync.SyncEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,21 +46,44 @@ import java.time.format.DateTimeFormatter
 
 // ---------------------------------------------------------------- 设置
 
+/**
+ * 设置页标题栏上的同步转圈。单独一个 composable 是为了只订阅 syncing，
+ * 而不是让整个设置页跟着同步状态重组。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SyncSpinner(isSyncing: () -> Boolean) {
+    if (!isSyncing()) return
+    LoadingIndicator(
+        modifier = Modifier
+            .padding(end = 12.dp)
+            .size(28.dp),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     val settings = vm.settings
-    val syncing by vm.syncing.collectAsStateWithLifecycle()
+    /** 包成 lambda 而不直接读：让订阅（以及“已保存？”的重算）落在真正消费它的 composable 里 */
+    val isSyncing: () -> Boolean = remember(vm) { { vm.syncing.value } }
+    val isTokenSaved: () -> Boolean = remember(settings) { { settings.hasToken } }
 
-    var owner by remember { mutableStateOf(settings.owner) }
-    var repo by remember { mutableStateOf(settings.repo) }
-    var branch by remember { mutableStateOf(settings.branch) }
-    var device by remember { mutableStateOf(settings.device) }
-    var token by remember { mutableStateOf("") }
-    var showToken by remember { mutableStateOf(false) }
+    // 表单值统一放在一个稳定对象里（每个字段一个 MutableState）：
+    // 旧写法是 5 个 `var xxx by remember`，每敲一个字符整页重组。
+    val draft = remember {
+        SettingsDraft(
+            owner = settings.owner,
+            repo = settings.repo,
+            branch = settings.branch,
+            device = settings.device,
+        )
+    }
     var purgeable by remember { mutableStateOf(Purgeable()) }
     var confirmPurge by remember { mutableStateOf<Int?>(null) } // 待确认的天数：30 或 0
     var showRepoSpec by rememberSaveable { mutableStateOf(false) }
+    // settings.hasToken 不是快照状态；存/清 PAT 后自增一下，让「已保存」标签能刷新
+    var tokenEpoch by remember { mutableIntStateOf(0) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -125,13 +148,7 @@ internal fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     )
                 },
                 actions = {
-                    if (syncing) {
-                        LoadingIndicator(
-                            modifier = Modifier
-                                .padding(end = 12.dp)
-                                .size(28.dp),
-                        )
-                    }
+                    SyncSpinner(isSyncing)
                 },
                 scrollBehavior = scrollBehavior,
             )
@@ -142,65 +159,77 @@ internal fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 .padding(padding)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+            // 分类之间 28dp、分类内部 10dp：一眼能看出「哪几项是一组的」
+            verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
-            // 1. 同步状态摘要卡片
-            SyncStatusCard(
-                owner = owner,
-                repo = repo,
-                branch = branch,
-                hasToken = settings.hasToken || token.isNotBlank(),
-                syncing = syncing,
+            // ---------------------------------------------------------------- 同步
+            SettingsCategory(
+                title = "同步",
+                description = "收藏写进私有 GitHub 仓库，手机与各浏览器扩展共用同一份数据",
+            ) {
+                SyncStatusCard(
+                draft = draft,
+                isTokenSaved = isTokenSaved,
+                isSyncing = isSyncing,
                 onSaveAndSync = {
-                    vm.saveSettings(owner, repo, branch, token.takeIf { it.isNotBlank() }, device)
-                    token = ""
+                    vm.saveSettings(
+                        owner = draft.owner.value.trim(),
+                        repo = draft.repo.value.trim(),
+                        branch = draft.branch.value.trim(),
+                        token = draft.token.value.takeIf { it.isNotBlank() },
+                        device = draft.device.value.trim(),
+                    ) {
+                        // 落盘成功后再清空 + 刷新「已保存」标签（PAT 加密在 IO 协程里做）
+                        draft.token.value = ""
+                        tokenEpoch++
+                    }
                 },
-                onTestConnection = vm::testConnection,
-                onSyncNow = { vm.syncNow() },
-            )
+                    onTestConnection = vm::testConnection,
+                    onSyncNow = { vm.syncNow() },
+                )
+            }
 
-            // 2. 导入 / 导出
-            SettingsSectionTitle("导入 / 导出")
-            ImportExportCard(
-                onExport = {
-                    val date = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
-                    exportLauncher.launch("xflow-bookmarks-$date.html")
-                },
-                onImport = importLauncher::launch,
-            )
+            // ---------------------------------------------------------- GitHub 仓库
+            SettingsCategory(
+                title = "GitHub 仓库",
+                description = "连接信息与令牌，第一次配置时填一次；换仓库或换令牌才需要再动",
+            ) {
+                GithubConfigSection(
+                    draft = draft,
+                    isTokenSaved = isTokenSaved,
+                    tokenEpoch = tokenEpoch,
+                )
+                GithubAdvancedList(
+                    expanded = showRepoSpec,
+                    onToggle = { showRepoSpec = !showRepoSpec },
+                    onClearToken = {
+                        vm.clearToken()
+                        draft.token.value = ""
+                        tokenEpoch++
+                    },
+                )
+            }
 
-            GithubConfigSection(
-                owner = owner,
-                repo = repo,
-                branch = branch,
-                device = device,
-                token = token,
-                hasToken = settings.hasToken,
-                showToken = showToken,
-                onOwnerChange = { owner = it },
-                onRepoChange = { repo = it },
-                onBranchChange = { branch = it },
-                onDeviceChange = { device = it },
-                onTokenChange = { token = it },
-                onToggleToken = { showToken = !showToken },
-            )
-
-            MaintenanceSection(
-                purgeable = purgeable,
-                onFillMissingMeta = vm::fillMissingMetadata,
-                onPurgeAged = { confirmPurge = SyncEngine.DEFAULT_PURGE_DAYS },
-                onPurgeAll = { confirmPurge = 0 },
-                onClearToken = {
-                    vm.clearToken()
-                    token = ""
-                },
-            )
-
-            RepoSyncInfoSection(
-                expanded = showRepoSpec,
-                onToggle = { showRepoSpec = !showRepoSpec },
-            )
+            // ------------------------------------------------------------ 数据与维护
+            SettingsCategory(
+                title = "数据与维护",
+                description = "只影响本机：导入导出、补全元数据、清理回收站里的墓碑",
+            ) {
+                ImportExportCard(
+                    onExport = {
+                        val date = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+                        exportLauncher.launch("xflow-bookmarks-$date.html")
+                    },
+                    onImport = importLauncher::launch,
+                )
+                MaintenanceSection(
+                    purgeable = purgeable,
+                    onFillMissingMeta = vm::fillMissingMetadata,
+                    onPurgeAged = { confirmPurge = SyncEngine.DEFAULT_PURGE_DAYS },
+                    onPurgeAll = { confirmPurge = 0 },
+                )
+            }
         }
     }
 

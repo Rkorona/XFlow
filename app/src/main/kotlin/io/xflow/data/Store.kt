@@ -16,16 +16,27 @@ import org.json.JSONArray
  *
  * 表说明：
  * - `items`：条目本体。`raw` 存原始 JSON（保留未知字段），`blob_sha` 是上次同步时远端 blob 的 sha，
- *   `dirty = 1` 表示还有未推送的本地改动。
+ *   `dirty = 1` 表示还有未推送的本地改动。UI 列表走 [queryForUi]，不读 `raw` 列；写入时
+ *   [upsert] 会先把库里那份读回来合并，所以未知字段不会因为“从列表直接编辑”而丢掉。
  * - `remote_blobs`：上次拉取时远端的 `path -> blob sha` 快照，用于增量 diff。
  * - `kv`：同步游标（head commit、ref etag）等。
  *
  * 手写 SQLite 而不是 Room：避开 Kotlin 2.5 RC 与 KSP 的版本耦合，构建确定性优先。
- * 查询走 LIKE 而不是 FTS —— 万条量级以内足够，真要全文检索再引入 FTS4。
+ * 查询走 LIKE 而不是 FTS：这条数据以中文为主，Android 上可用的 FTS4 tokenizer
+ *（simple/unicode61）会把连续汉字当成一个词，`工作/前端` 里搜不到 `前端`；
+ * 支持中文分词的 trigram tokenizer 要 FTS5 + SQLite 3.34（API 31+），minSdk 29 用不上。
+ * 万条量级以内三列 LIKE 扫描是毫秒级，且已经只在 120ms 防抖后跑一次。
  */
 class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
     private val mutex = Mutex()
+
+    /**
+     * 写入版本号：每次落库自增。UI 回到前台时只需要比一下这个数
+     * 就知道要不要重查（同步 / 分享页 / 抓元数据都在同进程写同一个库）。
+     */
+    private val writeCounter = java.util.concurrent.atomic.AtomicLong(0L)
+    val version: Long get() = writeCounter.get()
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -92,7 +103,72 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
     // ---------------------------------------------------------------- 读写
 
     suspend fun upsert(item: Item, dirty: Boolean, blobSha: String? = null) = write { db ->
-        db.insertWithOnConflict(TABLE_ITEMS, null, item.toValues(dirty, blobSha), SQLiteDatabase.CONFLICT_REPLACE)
+        val baseRaw = item.rawForWrite(db)
+        db.insertWithOnConflict(
+            TABLE_ITEMS, null, item.toValues(dirty, blobSha, baseRaw), SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    /**
+     * 批量写：一个事务、一次 IO 切换、一次 mutex。
+     * 旧写法是调用方 `forEach { upsert() }` —— 选中 50 条就是 50 个独立事务。
+     */
+    suspend fun upsertAll(items: List<Item>, dirty: Boolean) = write { db ->
+        val baseRaw = existingRaws(db, items.filter { !it.hasRawJson }.map { it.id })
+        db.transaction {
+            items.forEach {
+                db.insertWithOnConflict(
+                    TABLE_ITEMS,
+                    null,
+                    it.toValues(dirty, null, baseRaw[it.id]),
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                )
+            }
+        }
+    }
+
+    /**
+     * 列表查询专用：不读 `raw` 列。
+     *
+     * 每条十几 KB 的原始 JSON 全量进内存、还要参与 Compose 的参数比等，
+     * 列表根本用不上 —— 写回时 [upsert] 会自动从库里补。
+     */
+    suspend fun queryForUi(
+        search: String? = null,
+        collection: String? = null,
+        tag: String? = null,
+    ): List<Item> = read { db ->
+        val (where, args) = itemFilter(search, collection, tag)
+        db.rawQuery(
+            "SELECT $UI_COLUMNS FROM items WHERE $where ORDER BY created_at DESC, id",
+            args,
+        ).use { c -> buildList { while (c.moveToNext()) add(c.toItem()) } }
+    }
+
+    /** 写库前拿到「库里现有的原始 JSON」，否则会把其他客户端写的未知字段冲掉。 */
+    private fun Item.rawForWrite(db: SQLiteDatabase): String? =
+        if (hasRawJson) null else existingRaws(db, listOf(id))[id]
+
+    private fun existingRaws(db: SQLiteDatabase, ids: List<String>): Map<String, String> {
+        if (ids.isEmpty()) return emptyMap()
+        val out = HashMap<String, String>(ids.size)
+        for (chunk in ids.chunked(MAX_SQL_VARS)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            db.rawQuery(
+                "SELECT id, raw FROM items WHERE id IN ($placeholders)",
+                chunk.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) out[c.getString(0)] = c.getString(1) ?: ""
+            }
+        }
+        return out
+    }
+
+    /** 活着的条目 id 集合（导入时用来一次性判断哪些已存在，而不是逐条 get）。 */
+    suspend fun liveItemIds(): Set<String> = read { db ->
+        db.rawQuery("SELECT id FROM items WHERE deleted = 0", null).use { c ->
+            buildSet { while (c.moveToNext()) add(c.getString(0)) }
+        }
     }
 
     suspend fun get(id: String): Item? = read { db ->
@@ -109,28 +185,38 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
 
     suspend fun query(search: String? = null, collection: String? = null, tag: String? = null): List<Item> =
         read { db ->
-            val where = StringBuilder("deleted = 0")
-            val args = mutableListOf<String>()
-            if (!search.isNullOrBlank()) {
-                where.append(" AND (title LIKE ? OR url LIKE ? OR excerpt LIKE ?)")
-                val like = "%${search.trim()}%"
-                args += like; args += like; args += like
-            }
-            if (!collection.isNullOrBlank()) {
-                where.append(" AND collections LIKE ?")
-                args += "%\"$collection\"%"
-            }
-            if (!tag.isNullOrBlank()) {
-                where.append(" AND tags LIKE ?")
-                args += "%\"$tag\"%"
-            }
+            val (where, args) = itemFilter(search, collection, tag)
             db.rawQuery(
                 "SELECT * FROM items WHERE $where ORDER BY created_at DESC, id",
-                args.toTypedArray(),
+                args,
             ).use { c ->
                 buildList { while (c.moveToNext()) add(c.toItem()) }
             }
         }
+
+    /** 拼出列表查询的 WHERE；[query] 和 [queryForUi] 共用。 */
+    private fun itemFilter(
+        search: String?,
+        collection: String?,
+        tag: String?,
+    ): Pair<String, Array<String>> {
+        val where = StringBuilder("deleted = 0")
+        val args = mutableListOf<String>()
+        if (!search.isNullOrBlank()) {
+            where.append(" AND (title LIKE ? OR url LIKE ? OR excerpt LIKE ?)")
+            val like = "%${search.trim()}%"
+            args += like; args += like; args += like
+        }
+        if (!collection.isNullOrBlank()) {
+            where.append(" AND collections LIKE ?")
+            args += "%\"$collection\"%"
+        }
+        if (!tag.isNullOrBlank()) {
+            where.append(" AND tags LIKE ?")
+            args += "%\"$tag\"%"
+        }
+        return where.toString() to args.toTypedArray()
+    }
 
     suspend fun all(): List<Item> = read { db ->
         db.rawQuery("SELECT * FROM items ORDER BY created_at DESC, id", null).use { c ->
@@ -138,25 +224,44 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    /** 所有集合名 + 使用次数，按次数降序。 */
-    suspend fun collections(): List<Pair<String, Int>> = facets("collections")
+    /** 回收站列表：只读取 UI 需要的列，避免把原始 JSON 全量载入列表。 */
+    suspend fun deletedForUi(): List<Item> = read { db ->
+        db.rawQuery(
+            "SELECT $UI_COLUMNS FROM items WHERE deleted = 1 ORDER BY updated_at DESC, id",
+            null,
+        ).use { c -> buildList { while (c.moveToNext()) add(c.toItem()) } }
+    }
 
-    suspend fun tags(): List<Pair<String, Int>> = facets("tags")
-
-    private suspend fun facets(column: String): List<Pair<String, Int>> = read { db ->
-        val counts = HashMap<String, Int>()
-        db.rawQuery("SELECT $column FROM items WHERE deleted = 0", null).use { c ->
+    /**
+     * 标签 + 收藏夹的计数汇总。
+     *
+     * 一次全表扫描同时算两列（原本 `facets("tags")` / `facets("collections")` 是
+     * 两遍全表扫描 + 两轮 JSON 解析），而且每次写库后的刷新都会调。
+     */
+    suspend fun facets(): Pair<List<Pair<String, Int>>, List<Pair<String, Int>>> = read { db ->
+        val tags = HashMap<String, Int>()
+        val collections = HashMap<String, Int>()
+        db.rawQuery("SELECT tags, collections FROM items WHERE deleted = 0", null).use { c ->
             while (c.moveToNext()) {
-                val arr = runCatching { JSONArray(c.getString(0)) }.getOrNull() ?: continue
-                for (i in 0 until arr.length()) {
-                    val name = arr.optString(i)
-                    if (name.isNotBlank()) counts[name] = (counts[name] ?: 0) + 1
-                }
+                countJsonArray(c.getString(0), tags)
+                countJsonArray(c.getString(1), collections)
             }
         }
-        counts.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .map { it.key to it.value }
+        byCountDesc(tags) to byCountDesc(collections)
     }
+
+    private fun countJsonArray(json: String?, into: HashMap<String, Int>) {
+        val arr = runCatching { JSONArray(json.orEmpty()) }.getOrNull() ?: return
+        for (i in 0 until arr.length()) {
+            val name = arr.optString(i)
+            if (name.isNotBlank()) into[name] = (into[name] ?: 0) + 1
+        }
+    }
+
+    private fun byCountDesc(counts: Map<String, Int>): List<Pair<String, Int>> =
+        counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { it.key to it.value }
 
     // ---------------------------------------------------------------- 收藏夹
 
@@ -164,6 +269,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         db.insertWithOnConflict(
             TABLE_FOLDERS, null, folder.toFolderValues(dirty), SQLiteDatabase.CONFLICT_REPLACE,
         )
+    }
+
+    /** 批量写收藏夹：重命名一棵子树 / 删除一棵子树时用，一个事务搞定。 */
+    suspend fun upsertFolders(folders: List<Folder>, dirty: Boolean) = write { db ->
+        db.transaction {
+            folders.forEach {
+                db.insertWithOnConflict(
+                    TABLE_FOLDERS, null, it.toFolderValues(dirty), SQLiteDatabase.CONFLICT_REPLACE,
+                )
+            }
+        }
     }
 
     suspend fun folder(id: String): Folder? = read { db ->
@@ -326,6 +442,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
+    /** 按书签 ID 精确检查元数据任务，避免大队列截断造成误判。 */
+    suspend fun hasPendingMeta(id: String): Boolean = read { db ->
+        db.rawQuery(
+            "SELECT 1 FROM pending_meta WHERE id = ? LIMIT 1",
+            arrayOf(id),
+        ).use { c -> c.moveToFirst() }
+    }
+
     suspend fun markMetaDone(id: String) = write { db ->
         db.delete("pending_meta", "id = ?", arrayOf(id))
         db.update(TABLE_ITEMS, ContentValues().apply { put("meta_done", 1) }, "id = ?", arrayOf(id))
@@ -394,9 +518,25 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         withContext(Dispatchers.IO) { mutex.withLock { block(readableDatabase) } }
 
     private suspend fun write(block: (SQLiteDatabase) -> Unit) =
-        withContext(Dispatchers.IO) { mutex.withLock { block(writableDatabase) } }
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                block(writableDatabase)
+                writeCounter.incrementAndGet()
+            }
+        }
 
-    private fun Item.toValues(dirty: Boolean, blobSha: String?) = ContentValues().apply {
+    /** 在一个 SQLite 事务里跑 [block]（已经持有 mutex，别在外面再嵌套 write）。 */
+    private fun SQLiteDatabase.transaction(block: () -> Unit) {
+        beginTransaction()
+        try {
+            block()
+            setTransactionSuccessful()
+        } finally {
+            endTransaction()
+        }
+    }
+
+    private fun Item.toValues(dirty: Boolean, blobSha: String?, baseRaw: String?) = ContentValues().apply {
         put("id", id)
         put("canonical_url", canonicalUrl)
         put("url", url)
@@ -411,7 +551,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         put("deleted", if (deleted) 1 else 0)
         put("source", source)
         put("device", device)
-        put("raw", toJson())
+        put("raw", toJson(baseRaw))
         put("blob_sha", blobSha)
         put("dirty", if (dirty) 1 else 0)
     }
@@ -475,6 +615,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         private const val TABLE_ITEMS = "items"
         private const val TABLE_FOLDERS = "folders"
         private const val TABLE_REMOTE_BLOBS = "remote_blobs"
+
+        /** SQLite 的变量上限保守取 500（老版本 hard limit 是 999）。 */
+        private const val MAX_SQL_VARS = 500
+
+        /**
+         * 列表查询的列：与 `SELECT *` 一致，只把 `raw` 换成空串。
+         * 新增列时这里和建表语句要一起改。
+         */
+        private const val UI_COLUMNS =
+            "id, canonical_url, url, title, excerpt, cover, favicon, tags, collections, " +
+                "created_at, updated_at, deleted, source, device, '' AS raw, blob_sha, dirty, meta_done"
     }
 }
 

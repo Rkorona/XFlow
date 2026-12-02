@@ -4,15 +4,22 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.expressiveLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.xflow.ui.LocalMotionScale
+import io.xflow.ui.LocalXFlowMotion
+import io.xflow.ui.XFlowMotionScheme
+import io.xflow.ui.XFlowMotionSpecs
+import io.xflow.ui.rememberSystemMotionScale
 
 /**
  * 深青绿主题（light / dark 都写全，不留 M3 默认的紫灰当漏网之鱼）。
@@ -154,11 +161,24 @@ fun XFlowTheme(
         else -> LightColorScheme
     }
 
+    // 动效档位与系统动画缩放一起下发：组件只认 XFlowMotion.specs，不再自己造 spec。
+    val motionSpecs = remember { XFlowMotionSpecs(XFlowMotionScheme) }
+    val motionScale = rememberSystemMotionScale()
+
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
-        motionScheme = MotionScheme.expressive(),
+        motionScheme = XFlowMotionScheme,
         shapes = XFlowShapes,
         typography = Typography,
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(
+            LocalXFlowMotion provides motionSpecs,
+            LocalMotionScale provides motionScale,
+            // Text 默认取 LocalContentColor；它的默认值是纯黑，只有 Surface 才会改写。
+            // 首页里大量标题/行标题直接摆在 Box/Row 上（不是 Surface），深色主题下就变成
+            // 黑字压黑底。这里给全局兜底，Surface 内部仍然会用各自的 contentColor。
+            LocalContentColor provides colorScheme.onSurface,
+            content = content,
+        )
+    }
 }

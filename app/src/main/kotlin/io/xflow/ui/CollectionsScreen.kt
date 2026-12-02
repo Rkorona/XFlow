@@ -1,5 +1,6 @@
 package io.xflow.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,10 +14,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,45 +48,98 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.xflow.data.Folder
 
-// 收藏夹根页：树状收藏夹与长按操作菜单。
+// 收藏夹根页：树状浏览、单个管理和批量管理。
 
-// ---------------------------------------------------------------- 收藏夹
-
-/** 收藏夹根页：树状展示所有顶级收藏夹；点卡片进入收藏夹，点箭头展开/收起子层。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun CollectionsScreen(vm: AppViewModel, onOpenFolder: (String) -> Unit) {
+internal fun CollectionsScreen(
+    vm: AppViewModel,
+    onOpenFolder: (String) -> Unit,
+    onOpenTrash: () -> Unit,
+) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     var showNewDialog by remember { mutableStateOf(false) }
-    // 展开节点的 id 集合（不需要跨进程恢复，remember 就够）
     var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    // 长按弹出的操作菜单 / 重命名 / 删除确认，都是当前操作的收藏夹
     var menuFor by remember { mutableStateOf<Folder?>(null) }
     var renameFor by remember { mutableStateOf<Folder?>(null) }
     var confirmDelete by remember { mutableStateOf<Folder?>(null) }
+    var confirmDeleteMany by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedFolderIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val roots = folders.filter { it.parentId == null }
+    val tree = remember(folders) { folderTree(folders) }
+    /** 列表项动画统一用 token 里的档位，不跟 LazyList 默认弹簧混。 */
+    val motion = XFlowMotion.specs
+    val itemEnter = motion.itemEnter()
+    val itemExit = motion.itemExit()
+    val itemPlacement = motion.itemPlacement()
+    val roots = remember(tree) { tree.childrenOf(null) }
+    val rows = remember(tree, expandedIds) {
+        flattenFolderTree(tree.childrenByParent, expandedIds)
+    }
+    val selectedFolders = remember(folders, selectedFolderIds) {
+        folders.filter { it.id in selectedFolderIds }
+    }
 
-    // 与首页一致：滚动时大标题收起
+    fun toggleSelection(folderId: String) {
+        selectedFolderIds = if (folderId in selectedFolderIds) {
+            selectedFolderIds - folderId
+        } else {
+            selectedFolderIds + folderId
+        }
+    }
+
+    fun leaveSelectionMode() {
+        selectionMode = false
+        selectedFolderIds = emptySet()
+    }
+
+    BackHandler(enabled = selectionMode) { leaveSelectionMode() }
+
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             MediumFlexibleTopAppBar(
-                title = { Text("收藏夹") },
+                title = { Text(if (selectionMode) "已选择 ${selectedFolders.size} 个" else "收藏夹") },
                 subtitle = {
                     Text(
-                        text = if (roots.isEmpty()) "支持嵌套子收藏夹与网页书签"
-                        else "${roots.size} 个收藏夹",
+                        text = if (selectionMode) "选择要批量管理的收藏夹"
+                        else if (roots.isEmpty()) "支持嵌套子收藏夹与网页书签"
+                        else "${roots.size} 个收藏夹 · 长按管理 / 可批量选择",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
                 actions = {
-                    IconButton(onClick = { showNewDialog = true }) {
-                        Icon(Icons.Default.Add, contentDescription = "新建收藏夹")
+                    if (selectionMode) {
+                        IconButton(onClick = {
+                            selectedFolderIds = if (selectedFolderIds.size == rows.size) {
+                                emptySet()
+                            } else rows.map { it.folder.id }.toSet()
+                        }) {
+                            Icon(Icons.Default.SelectAll, contentDescription = "全选可见收藏夹")
+                        }
+                        IconButton(
+                            enabled = selectedFolders.isNotEmpty(),
+                            onClick = { confirmDeleteMany = true },
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "批量删除")
+                        }
+                        IconButton(onClick = ::leaveSelectionMode) {
+                            Icon(Icons.Default.Close, contentDescription = "取消选择")
+                        }
+                    } else {
+                        IconButton(onClick = { selectionMode = true }) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = "选择收藏夹")
+                        }
+                        IconButton(onClick = onOpenTrash) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "回收站")
+                        }
+                        IconButton(onClick = { showNewDialog = true }) {
+                            Icon(Icons.Default.Add, contentDescription = "新建收藏夹")
+                        }
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -90,9 +148,7 @@ internal fun CollectionsScreen(vm: AppViewModel, onOpenFolder: (String) -> Unit)
     ) { padding ->
         if (roots.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
+                modifier = Modifier.padding(padding).fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -121,48 +177,63 @@ internal fun CollectionsScreen(vm: AppViewModel, onOpenFolder: (String) -> Unit)
                 }
             }
         } else {
-            // 展开状态 → 展平成带深度的行序列，LazyColumn 直接铺
-            val rows = flattenFolderTree(folders, expandedIds)
             LazyColumn(
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
+                modifier = Modifier.padding(padding).fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp,
+                    start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                item(key = "collections_heading") {
+                    PageSectionHeader(
+                        title = if (selectionMode) "选择收藏夹" else "你的收藏夹",
+                        note = if (selectionMode) "${selectedFolders.size} 已选" else "长按管理",
+                    )
+                }
                 itemsIndexed(rows, key = { _, row -> row.folder.id }) { index, row ->
                     val folder = row.folder
-                    val hasChildren = folders.any { it.parentId == folder.id }
+                    val hasChildren = folder.id in tree.parentIds
                     val expanded = folder.id in expandedIds
+                    val selected = folder.id in selectedFolderIds
                     Box {
                         FolderSegmentedRow(
                             folder = folder,
                             depth = row.depth,
                             index = index,
                             totalCount = rows.size,
-                            modifier = Modifier.animateItem(),
-                            // 点卡片本身进入收藏夹；点箭头才展开/收起
-                            onClick = { onOpenFolder(folder.id) },
-                            onLongClick = { menuFor = folder },
-                            trailingContent = if (hasChildren) {
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = itemEnter,
+                                placementSpec = itemPlacement,
+                                fadeOutSpec = itemExit,
+                            ),
+                            selected = selected,
+                            onClick = {
+                                if (selectionMode) toggleSelection(folder.id)
+                                else onOpenFolder(folder.id)
+                            },
+                            onLongClick = {
+                                if (selectionMode) toggleSelection(folder.id)
+                                else menuFor = folder
+                            },
+                            trailingContent = if (selectionMode) {
+                                {
+                                    Checkbox(
+                                        checked = selected,
+                                        onCheckedChange = { toggleSelection(folder.id) },
+                                    )
+                                }
+                            } else if (hasChildren) {
                                 {
                                     IconButton(onClick = {
-                                        expandedIds = if (expanded) {
-                                            expandedIds - folder.id
-                                        } else {
-                                            expandedIds + folder.id
-                                        }
+                                        expandedIds = if (expanded) expandedIds - folder.id
+                                        else expandedIds + folder.id
                                     }) {
                                         ExpandChevron(expanded = expanded)
                                     }
                                 }
-                            } else {
-                                null
-                            },
+                            } else null,
                         )
-                        if (menuFor?.id == folder.id) {
+                        if (!selectionMode && menuFor?.id == folder.id) {
                             FolderActionsMenu(
                                 expanded = true,
                                 onDismiss = { menuFor = null },
@@ -183,11 +254,13 @@ internal fun CollectionsScreen(vm: AppViewModel, onOpenFolder: (String) -> Unit)
     }
 
     if (showNewDialog) {
-        TextInputDialog(
+        TextInputSheet(
             title = "新建收藏夹",
-            label = "名称（用 / 分层，如 工作/前端）",
+            label = "收藏夹路径",
             initial = "",
             confirm = "创建",
+            supportingText = "可以使用 / 创建多级收藏夹，例如 工作/前端。",
+            placeholder = "例如：工作/前端",
             onDismiss = { showNewDialog = false },
             onConfirm = { name ->
                 showNewDialog = false
@@ -197,11 +270,13 @@ internal fun CollectionsScreen(vm: AppViewModel, onOpenFolder: (String) -> Unit)
     }
 
     renameFor?.let { folder ->
-        TextInputDialog(
+        TextInputSheet(
             title = "重命名收藏夹",
-            label = "名称",
+            label = "新名称",
             initial = folder.name,
             confirm = "重命名",
+            supportingText = "这里只修改当前层级名称，子收藏夹会随路径一起更新。",
+            singleSegmentOnly = true,
             onDismiss = { renameFor = null },
             onConfirm = { name ->
                 renameFor = null
@@ -210,13 +285,25 @@ internal fun CollectionsScreen(vm: AppViewModel, onOpenFolder: (String) -> Unit)
         )
     }
 
-    if (confirmDelete != null) {
+    confirmDelete?.let { folder ->
         ConfirmDeleteFolderDialog(
-            folder = confirmDelete!!,
+            folder = folder,
             onDismiss = { confirmDelete = null },
             onConfirm = {
-                confirmDelete?.let(vm::deleteFolder)
+                vm.deleteFolder(folder)
                 confirmDelete = null
+            },
+        )
+    }
+
+    if (confirmDeleteMany) {
+        ConfirmDeleteFoldersDialog(
+            folders = selectedFolders,
+            onDismiss = { confirmDeleteMany = false },
+            onConfirm = {
+                vm.deleteFolders(selectedFolders)
+                confirmDeleteMany = false
+                leaveSelectionMode()
             },
         )
     }
@@ -247,12 +334,27 @@ internal fun FolderActionsMenu(
 /** 展平后的树节点：[folder] 加上它在树里的 [depth]（0 = 顶级）。 */
 internal data class FolderRow(val folder: Folder, val depth: Int)
 
-internal fun flattenFolderTree(folders: List<Folder>, expandedIds: Set<String>): List<FolderRow> {
+/** 收藏夹树的索引。 */
+internal class FolderTree(val childrenByParent: Map<String?, List<Folder>>) {
+    val parentIds: Set<String> = childrenByParent.keys.filterNotNull().toSet()
+    fun childrenOf(id: String?): List<Folder> = childrenByParent[id].orEmpty()
+}
+
+internal fun folderTree(folders: List<Folder>): FolderTree =
+    FolderTree(
+        folders.groupBy { it.parentId }
+            .mapValues { (_, children) -> children.sortedBy { it.path } },
+    )
+
+internal fun flattenFolderTree(
+    childrenByParent: Map<String?, List<Folder>>,
+    expandedIds: Set<String>,
+): List<FolderRow> {
     val out = mutableListOf<FolderRow>()
     fun walk(parentId: String?, depth: Int) {
-        folders.filter { it.parentId == parentId }.sortedBy { it.path }.forEach { f ->
-            out += FolderRow(f, depth)
-            if (f.id in expandedIds) walk(f.id, depth + 1)
+        childrenByParent[parentId].orEmpty().forEach { folder ->
+            out += FolderRow(folder, depth)
+            if (folder.id in expandedIds) walk(folder.id, depth + 1)
         }
     }
     walk(null, 0)

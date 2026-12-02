@@ -46,6 +46,12 @@ android {
     }
 }
 
+composeCompiler {
+    // 报表只写进 build 目录，用来确认哪些 composable 是 skippable
+    reportsDestination.set(layout.buildDirectory.dir("compose_reports"))
+    metricsDestination.set(layout.buildDirectory.dir("compose_metrics"))
+}
+
 dependencies {
     implementation libs.androidx.core.ktx
     implementation libs.androidx.lifecycle.runtime.ktx

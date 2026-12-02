@@ -4,7 +4,9 @@ import androidx.lifecycle.viewModelScope
 import io.xflow.data.BookmarkHtml
 import io.xflow.data.Item
 import io.xflow.data.meta.MetadataWorker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
@@ -13,10 +15,10 @@ import java.time.temporal.ChronoUnit
 // ------------------------------------------------------------ 导入 / 导出
 
 /** 生成 Netscape 书签 HTML（所有浏览器的通用格式）。 */
-suspend fun AppViewModel.exportHtml(): String {
-    val items = container.store.query()
+suspend fun AppViewModel.exportHtml(): String = withContext(Dispatchers.IO) {
+    val items = container.store.queryForUi()
     val folders = container.store.allFolders()
-    return BookmarkHtml.serialize(items, folders)
+    BookmarkHtml.serialize(items, folders)
 }
 
 /**
@@ -36,6 +38,10 @@ fun AppViewModel.importHtml(raw: String) {
         var skipped = 0
         val folderPaths = mutableSetOf<String>()
         val metaIds = mutableListOf<String>()
+        // 一次性拿到现有 live id，而不是逐条 get（导入几百条时差几百次 IO）
+        val live = container.store.liveItemIds()
+        val seen = mutableSetOf<String>()
+        val toWrite = mutableListOf<Item>()
 
         for (p in parsed) {
             val item = runCatching {
@@ -49,19 +55,19 @@ fun AppViewModel.importHtml(raw: String) {
                 )
             }.getOrElse { skipped++; continue }
 
-            val existing = container.store.get(item.id)
-            if (existing != null && !existing.deleted) {
+            if (item.id in live || !seen.add(item.id)) {
                 skipped++
                 continue
             }
             val ts = (p.createdAt ?: Instant.now().truncatedTo(ChronoUnit.SECONDS)).toString()
             val stamped = item.copy(createdAt = ts, updatedAt = ts)
             p.folderPath?.let(folderPaths::add)
-            container.store.upsert(stamped, dirty = true)
+            toWrite += stamped
             if (stamped.title.isNullOrBlank()) metaIds += stamped.id
             imported++
         }
 
+        container.store.upsertAll(toWrite, dirty = true)
         folderPaths.forEach { ensureFolderChain(it) }
         if (metaIds.isNotEmpty()) {
             container.store.enqueueMeta(metaIds)

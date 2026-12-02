@@ -7,7 +7,18 @@ import kotlinx.coroutines.launch
 
 // ------------------------------------------------------------ 设置
 
-fun AppViewModel.saveSettings(owner: String, repo: String, branch: String, token: String?, device: String) {
+/**
+ * @param onSaved 配置真正落盘之后回调（UI 用它清空 PAT 输入框并刷新「已保存」标签）。
+ *   写入要跑 Keystore 加密，不适合放在点击帧里同步做捿。
+ */
+fun AppViewModel.saveSettings(
+    owner: String,
+    repo: String,
+    branch: String,
+    token: String?,
+    device: String,
+    onSaved: () -> Unit = {},
+) {
     viewModelScope.launch {
         container.settings.owner = owner
         container.settings.repo = repo
@@ -16,6 +27,7 @@ fun AppViewModel.saveSettings(owner: String, repo: String, branch: String, token
         if (!token.isNullOrBlank()) container.settings.token = token
         refreshGithubOwner()
         _status.value = "已保存配置"
+        onSaved()
         syncNow()
     }
 }

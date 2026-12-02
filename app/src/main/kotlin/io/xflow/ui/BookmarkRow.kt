@@ -1,6 +1,12 @@
 package io.xflow.ui
-
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,11 +17,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Check
@@ -45,10 +50,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import io.xflow.data.Folder
 import io.xflow.data.Item
 import io.xflow.data.ItemImages
@@ -61,18 +69,37 @@ internal fun BookmarkSegmentedRow(
     item: Item,
     index: Int,
     totalCount: Int,
-    isSelected: Boolean,
     timeLabel: String,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onSelect: (Item) -> Unit,
     modifier: Modifier = Modifier,
+    /** 传了就用行级订阅自己算选中态；不传（收藏夹内页）就是纯展示。 */
+    selection: SelectionState? = null,
+    onLongSelect: ((Item) -> Unit)? = null,
 ) {
+    // 行级派生状态：选中集合变了只会让「选中态真的翻了」的那几行重组
+    val isSelected = if (selection != null) {
+        val selected by selection.containsAsState(item.id)
+        selected
+    } else {
+        false
+    }
+
+    val longPressHaptic = rememberLongPressHaptic()
+
+    // 注意：segmentedShapes / segmentedColors 是 @Composable，不能包进 remember（它那个
+    // lambda 不是组合上下文）。行现在只在「自己真的变了」时才重组，所以每次重组重调
+    // 这两个工厂已经不再是个问题。
     SegmentedListItem(
         selected = isSelected,
-        onClick = onClick,
-        onLongClick = onLongClick,
+        onClick = { onSelect(item) },
+        onLongClick = onLongSelect?.let { callback ->
+            {
+                longPressHaptic()
+                callback(item)
+            }
+        },
         onLongClickLabel = "多选书签",
-        shapes = ListItemDefaults.segmentedShapes(index = index, count = totalCount),
+        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
         colors = ListItemDefaults.segmentedColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -80,7 +107,14 @@ internal fun BookmarkSegmentedRow(
         modifier = modifier,
         verticalAlignment = Alignment.Top,
         leadingContent = {
-            FaviconBadge(item = item, size = 44.dp)
+            FaviconBadge(
+                item = item,
+                size = 44.dp,
+                modifier = Modifier.bookmarkSharedElement(
+                    itemId = item.id,
+                    element = BookmarkSharedElementKey.Element.Favicon,
+                ),
+            )
         },
         overlineContent = {
             Text(
@@ -91,27 +125,41 @@ internal fun BookmarkSegmentedRow(
         },
         trailingContent = {
             // 未选中显示收藏时间（今天/昨天显示时:分，更早显示月-日）；选中变成勾
-            if (isSelected) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "已选中",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(16.dp),
+            val motion = XFlowMotion.specs
+            AnimatedContent(
+                targetState = isSelected,
+                transitionSpec = {
+                    (fadeIn(motion.fadeFast()) +
+                        scaleIn(initialScale = 0.82f, animationSpec = motion.spatialFast()))
+                        .togetherWith(
+                            fadeOut(motion.fadeFast()) +
+                                scaleOut(targetScale = 0.86f, animationSpec = motion.spatialFast()),
                         )
+                },
+                label = "bookmark_selection_indicator",
+            ) { selected ->
+                if (selected) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "已选中",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
+                } else {
+                    Text(
+                        text = timeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-            } else {
-                Text(
-                    text = timeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         },
         supportingContent = {
@@ -147,6 +195,10 @@ internal fun BookmarkSegmentedRow(
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.bookmarkSharedElement(
+                    itemId = item.id,
+                    element = BookmarkSharedElementKey.Element.Title,
+                ),
             )
         },
     )
@@ -184,12 +236,19 @@ internal fun MetaPill(text: String, isCollection: Boolean) {
  * 几百个 favicon 的滚动场景会明显拖慢帧率。字母兜底放在图下面，加载成功后取掉。
  */
 @Composable
-internal fun FaviconBadge(item: Item, size: Dp = 40.dp) {
-    val url = ItemImages.faviconUrl(item)
+internal fun FaviconBadge(item: Item, size: Dp = 40.dp, modifier: Modifier = Modifier) {
+    // faviconUrl 要拆 URL、猜域名；item 变了才重算
+    val url = remember(item.favicon, item.host) { ItemImages.faviconUrl(item) }
     var loaded by remember(url) { mutableStateOf(false) }
+    // 小图标不做淡入：全局 crossfade 对列表里的 favicon 只是多几帧重绘
+    val context = LocalContext.current
+    val request = remember(url, context) {
+        url?.let { ImageRequest.Builder(context).data(it).crossfade(false).build() }
+    }
+    val initials = remember(item.title, item.host) { ItemImages.initials(item) }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(size)
             .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -197,14 +256,14 @@ internal fun FaviconBadge(item: Item, size: Dp = 40.dp) {
     ) {
         if (!loaded) {
             Text(
-                text = ItemImages.initials(item),
+                text = initials,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        if (url != null) {
+        if (request != null) {
             AsyncImage(
-                model = url,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -273,11 +332,11 @@ internal fun SelectionFloatingToolbar(
 }
 
 @Composable
-internal fun EmptyState(query: String, hasFilter: Boolean) {
+internal fun EmptyState(query: String, hasFilter: Boolean, modifier: Modifier = Modifier) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 240.dp)
             .padding(horizontal = 32.dp, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

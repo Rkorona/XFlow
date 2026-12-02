@@ -34,6 +34,10 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     private val _browsedItems = MutableStateFlow<List<Item>>(emptyList())
     val browsedItems = _browsedItems.asStateFlow()
 
+    /** 回收站内的书签墓碑；只由回收站页面订阅。 */
+    private val _deletedItems = MutableStateFlow<List<Item>>(emptyList())
+    val deletedItems = _deletedItems.asStateFlow()
+
     private var browseFolderId: String? = null
 
     private val _filter = MutableStateFlow(ListFilter())
@@ -59,13 +63,16 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
 
     internal var pushJob: Job? = null
 
+    /** 上一次全量刷新时看到的库版本；用来让 ON_RESUME 在没人写过库时直接跳过。 */
+    private var seenVersion: Long = -1L
+
     init {
         refreshGithubOwner()
         // 搜索/筛选输入防抖
         viewModelScope.launch {
             _filter.collectLatest { f ->
                 delay(120)
-                reload(f)
+                reloadItems(f)
             }
         }
         viewModelScope.launch { syncNow(announce = false) }
@@ -90,7 +97,16 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     }
 
     fun refresh() {
-        viewModelScope.launch { reload(_filter.value) }
+        viewModelScope.launch { refreshIfChanged() }
+    }
+
+    /**
+     * 回到前台时用：库里上一次全量刷新之后没人写过（分享目标/同步/抓元数据都在
+     * 同进程写同一个 Store）就什么都不做。旧写法是一次 ON_RESUME 就全量重查四遍。
+     */
+    internal suspend fun refreshIfChanged() {
+        if (container.store.version == seenVersion) return
+        reload()
     }
 
     /** 收藏夹页切换到某个收藏夹（id）；传 null 表示离开该页。 */
@@ -108,16 +124,47 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
 
     suspend fun load(id: String): Item? = container.store.get(id)
 
+    /**
+     * 只重查列表。搜索词/筛选条件变化走这里 ——
+     * collections() / tags() 是全表扫描 + 逐行 JSON 解析，跟筛选毫无关系，
+     * 以前却每敲一个字符就重跑两遍。
+     */
+    internal suspend fun reloadItems(f: ListFilter = _filter.value) {
+        // 列表用 queryForUi：不拉 raw 列，省掉每条十几 KB 的原始 JSON
+        _items.value = container.store.queryForUi(f.query, f.collection, f.tag)
+        reloadBrowsed()
+    }
+
+    /** 全量刷新：写库之后用，聚合（标签/收藏夹计数）和收藏夹列表一并重算。 */
     internal suspend fun reload(f: ListFilter = _filter.value) {
-        _items.value = container.store.query(f.query, f.collection, f.tag)
-        _collections.value = container.store.collections()
-        _tags.value = container.store.tags()
-        val folderList = container.store.folders()
-        _folders.value = folderList
-        _browsedItems.value = browseFolderId
-            ?.let { id -> folderList.firstOrNull { it.id == id }?.path }
-            ?.let { path -> container.store.query(collection = path) }
-            ?: emptyList()
+        seenVersion = container.store.version
+        // 列表用 queryForUi：不拉 raw 列，省掉每条十几 KB 的原始 JSON
+        _items.value = container.store.queryForUi(f.query, f.collection, f.tag)
+        val (tags, collections) = container.store.facets()
+        _tags.value = tags
+        _collections.value = collections
+        _folders.value = container.store.folders()
+        reloadBrowsed()
+    }
+
+    /** 收藏夹内页的书签；不在收藏夹页时保持空列表（相等赋值不会触发重组）。 */
+    private suspend fun reloadBrowsed() {
+        val id = browseFolderId
+        if (id == null) {
+            _browsedItems.value = emptyList()
+            return
+        }
+        val path = _folders.value.firstOrNull { it.id == id }?.path
+        _browsedItems.value = path?.let { container.store.queryForUi(collection = it) } ?: emptyList()
+    }
+
+    /** 回收站进入时轻量刷新，不影响首页筛选状态。 */
+    internal suspend fun reloadDeletedItems() {
+        _deletedItems.value = container.store.deletedForUi()
+    }
+
+    fun refreshTrash() {
+        viewModelScope.launch { reloadDeletedItems() }
     }
 
     companion object {

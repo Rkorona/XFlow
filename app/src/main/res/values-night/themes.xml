@@ -1,0 +1,6 @@
+<resources>
+    <!-- 深色模式：Dark 主题 + 深色窗口底，避免转场/启动时闪白。 -->
+    <style name="Theme.XFlow" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/xflow_window_background</item>
+    </style>
+</resources>

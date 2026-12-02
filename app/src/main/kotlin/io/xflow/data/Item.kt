@@ -1,5 +1,6 @@
 package io.xflow.data
 
+import androidx.compose.runtime.Immutable
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -14,7 +15,15 @@ const val SCHEMA = 1
  * [rawJson] 保存入库时的原始 JSON。写入时在它上面**原地修改已知字段**，
  * 因此扩展端写入的未知字段（`extra.highlight` 等）会被原样保留 —— 见 ADR 0002 / D2
  * 的硬性规则："客户端读到未知字段必须原样写回"。
+ *
+ * 列表查询不读这一列（见 `Store.queryForUi`），那种 Item 的 [rawJson] 是空串；
+ * 要写回时把库里的原始 JSON 通过 [toJson] 的 `baseRaw` 传进来。
+ *
+ * 标 [@Immutable] 是为了 Compose：`tags` / `collections` 是 `List`（编译器视为不稳定），
+ * 不标的话 `Item` 整体被判为 unstable，列表行永远不能跳过重组。这个类确实是不可变的
+ * （所有改动都走 `copy` / `withEdits`）。
  */
+@Immutable
 data class Item(
     val id: String,
     val url: String,
@@ -35,18 +44,31 @@ data class Item(
     val dirty: Boolean = false,
     val rawJson: String = "{}",
 ) {
-    val host: String
-        get() = runCatching {
-            url.substringAfter("://").substringBefore('/').substringBefore('?')
-                .substringAfter('@').removePrefix("www.")
-        }.getOrDefault(url)
+    // 以下三个是「派生值」，但必须构造时算一次而不是用 getter：
+    // host 在列表行的每一帧里会被读 4~5 次（overline / 封面渐变 / favicon / initials），
+    // createdAtInstant 每次分组、每次格式化时间标签都会再解析一遍。
+    // 一行一次字符串切分 + 一次 Instant.parse，比每帧多次便宜得多。
+    val host: String = runCatching {
+        url.substringAfter("://").substringBefore('/').substringBefore('?')
+            .substringAfter('@').removePrefix("www.")
+    }.getOrDefault(url)
 
-    val createdAtInstant: Instant? get() = runCatching { Instant.parse(createdAt) }.getOrNull()
-    val updatedAtInstant: Instant? get() = runCatching { Instant.parse(updatedAt) }.getOrNull()
+    val createdAtInstant: Instant? = runCatching { Instant.parse(createdAt) }.getOrNull()
+    val updatedAtInstant: Instant? = runCatching { Instant.parse(updatedAt) }.getOrNull()
 
-    /** 序列化为仓库里的 `items/<shard>/<id>.json`。 */
-    fun toJson(): String {
-        val o = runCatching { JSONObject(rawJson) }.getOrElse { JSONObject() }
+    /** 是否带着入库时的原始 JSON（列表查询不带，见 [toJson] 的 baseRaw）。 */
+    val hasRawJson: Boolean get() = rawJson.isNotBlank()
+
+    /**
+     * 序列化为仓库里的 `items/<shard>/<id>.json`。
+     *
+     * @param baseRaw 当 [rawJson] 为空时用它兜底。UI 列表查询为了省内存不读 `raw` 列，
+     *   于是那些 Item 的 [rawJson] 是空串；写库/推送时把库里的原始 JSON 传进来，
+     *   未知字段才能原样写回（ADR 0002 / D2 的硬性规则）。
+     */
+    fun toJson(baseRaw: String? = null): String {
+        val source = rawJson.ifBlank { baseRaw.orEmpty() }
+        val o = runCatching { JSONObject(source) }.getOrElse { JSONObject() }
         o.put("schema", SCHEMA)
         o.put("id", id)
         o.put("id_algo", idAlgo)

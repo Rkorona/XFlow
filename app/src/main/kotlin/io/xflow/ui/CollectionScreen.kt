@@ -18,6 +18,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.xflow.data.Folder
+import io.xflow.data.Item
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -70,21 +76,55 @@ internal fun CollectionScreen(
 ) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     val items by vm.browsedItems.collectAsStateWithLifecycle()
+    // 稳定的行回调：每次重组都新建 lambda 的话，行永远无法跳过重组
+    val latestOpen = rememberUpdatedState(onOpenItem)
+    val onSelect: (Item) -> Unit = remember { { item -> latestOpen.value(item.id) } }
     var showNewDialog by remember { mutableStateOf(false) }
     var showActionsMenu by remember { mutableStateOf(false) }
     var renameDialog by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var folderSelectionMode by remember { mutableStateOf(false) }
+    var selectedChildFolderIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmDeleteMany by remember { mutableStateOf(false) }
 
     // 进入页面时告诉 VM 在浏览哪个收藏夹。
     // 不用 DisposableEffect 清理：AnimatedContent 在转场结束后才销毁旧页面，
     // 从子收藏夹返回时 onDispose 会在父页重新加载之后跑，把 browsedItems 清空。
     // browsedItems 只有收藏夹页消费，残留值无害，每次进入都会被这里覆盖。
-    LaunchedEffect(folderId) { vm.browseFolder(folderId) }
+    LaunchedEffect(folderId) {
+        vm.browseFolder(folderId)
+        folderSelectionMode = false
+        selectedChildFolderIds = emptySet()
+    }
 
     val folder = folders.firstOrNull { it.id == folderId }
+    /** 列表项动画统一用 token 里的档位，不跟 LazyList 默认弹簧混。 */
+    val motion = XFlowMotion.specs
+    val itemEnter = motion.itemEnter()
+    val itemExit = motion.itemExit()
+    val itemPlacement = motion.itemPlacement()
+    // 索引一次建好：旧写法每行都 `folders.any { it.parentId == id }`，是 O(n²) 次哈希
+    val tree = remember(folders) { folderTree(folders) }
+    val children = remember(tree, folderId) { tree.childrenOf(folderId) }
+    val selectedChildFolders = remember(children, selectedChildFolderIds) {
+        children.filter { it.id in selectedChildFolderIds }
+    }
+    fun toggleChildFolder(id: String) {
+        selectedChildFolderIds = if (id in selectedChildFolderIds) {
+            selectedChildFolderIds - id
+        } else selectedChildFolderIds + id
+    }
+    fun leaveFolderSelection() {
+        folderSelectionMode = false
+        selectedChildFolderIds = emptySet()
+    }
     val zone = remember { ZoneId.systemDefault() }
     val today = remember { LocalDate.now(zone) }
-    BackHandler(onBack = onBack)
+    // 时间标签一次算好（Instant 解析不便宜）
+    val rows = remember(items, today, zone) { items.map { it to timeLabelOf(it, zone, today) } }
+    BackHandler {
+        if (folderSelectionMode) leaveFolderSelection() else onBack()
+    }
 
     // 与首页一致：滚动时大标题收起
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -94,48 +134,77 @@ internal fun CollectionScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             MediumFlexibleTopAppBar(
-                title = { Text(folder?.name ?: "收藏夹") },
+                title = {
+                    Text(if (folderSelectionMode) "已选择 ${selectedChildFolders.size} 个" else folder?.name ?: "收藏夹")
+                },
                 subtitle = {
                     Text(
-                        text = folder?.let { "${it.path} · ${items.size} 条书签" } ?: "加载中…",
+                        text = if (folderSelectionMode) "选择要批量管理的子收藏夹"
+                        else folder?.let { "${it.path} · ${items.size} 条书签" } ?: "加载中…",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = {
+                        if (folderSelectionMode) leaveFolderSelection() else onBack()
+                    }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
                 actions = {
-                    Box {
-                        IconButton(onClick = { showActionsMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "更多操作")
+                    if (folderSelectionMode) {
+                        IconButton(onClick = {
+                            selectedChildFolderIds = if (selectedChildFolderIds.size == children.size) {
+                                emptySet()
+                            } else children.map { it.id }.toSet()
+                        }) {
+                            Icon(Icons.Default.SelectAll, contentDescription = "全选子收藏夹")
                         }
-                        DropdownMenu(
-                            expanded = showActionsMenu,
-                            onDismissRequest = { showActionsMenu = false },
+                        IconButton(
+                            enabled = selectedChildFolders.isNotEmpty(),
+                            onClick = { confirmDeleteMany = true },
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("重命名") },
-                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                                onClick = {
-                                    showActionsMenu = false
-                                    renameDialog = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("删除") },
-                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
-                                onClick = {
-                                    showActionsMenu = false
-                                    confirmDelete = true
-                                },
-                            )
+                            Icon(Icons.Default.Delete, contentDescription = "批量删除")
                         }
-                    }
-                    IconButton(onClick = { showNewDialog = true }) {
-                        Icon(Icons.Default.Add, contentDescription = "新建子收藏夹")
+                        IconButton(onClick = ::leaveFolderSelection) {
+                            Icon(Icons.Default.Close, contentDescription = "取消选择")
+                        }
+                    } else {
+                        if (children.isNotEmpty()) {
+                            IconButton(onClick = { folderSelectionMode = true }) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = "选择子收藏夹")
+                            }
+                        }
+                        Box {
+                            IconButton(onClick = { showActionsMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "更多操作")
+                            }
+                            DropdownMenu(
+                                expanded = showActionsMenu,
+                                onDismissRequest = { showActionsMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("重命名") },
+                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                    onClick = {
+                                        showActionsMenu = false
+                                        renameDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("删除") },
+                                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                                    onClick = {
+                                        showActionsMenu = false
+                                        confirmDelete = true
+                                    },
+                                )
+                            }
+                        }
+                        IconButton(onClick = { showNewDialog = true }) {
+                            Icon(Icons.Default.Add, contentDescription = "新建子收藏夹")
+                        }
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -152,7 +221,6 @@ internal fun CollectionScreen(
             return@Scaffold
         }
 
-        val children = folders.filter { it.parentId == folderId }.sortedBy { it.path }
         val total = children.size + items.size
         if (total == 0) {
             Box(
@@ -192,19 +260,45 @@ internal fun CollectionScreen(
                     .padding(padding)
                     .fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp,
+                    start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (children.isNotEmpty()) {
+                    item(key = "child_folders_heading") {
+                        PageSectionHeader(title = "子收藏夹", note = "${children.size} 个")
+                    }
+                }
                 itemsIndexed(children, key = { _, f -> f.id }) { index, child ->
-                    val hasChildren = folders.any { it.parentId == child.id }
+                    val hasChildren = child.id in tree.parentIds
+                    val selected = child.id in selectedChildFolderIds
                     FolderSegmentedRow(
                         folder = child,
                         depth = 0,
                         index = index,
                         totalCount = total,
-                        onClick = { onOpenFolder(child.id) },
-                        trailingContent = if (hasChildren) {
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = itemEnter,
+                            placementSpec = itemPlacement,
+                            fadeOutSpec = itemExit,
+                        ),
+                        selected = selected,
+                        onClick = {
+                            if (folderSelectionMode) toggleChildFolder(child.id)
+                            else onOpenFolder(child.id)
+                        },
+                        onLongClick = {
+                            if (!folderSelectionMode) folderSelectionMode = true
+                            toggleChildFolder(child.id)
+                        },
+                        trailingContent = if (folderSelectionMode) {
+                            {
+                                Checkbox(
+                                    checked = selected,
+                                    onCheckedChange = { toggleChildFolder(child.id) },
+                                )
+                            }
+                        } else if (hasChildren) {
                             {
                                 Icon(
                                     Icons.Default.KeyboardArrowRight,
@@ -212,24 +306,27 @@ internal fun CollectionScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        } else {
-                            null
-                        },
+                        } else null,
                     )
                 }
-                itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                if (rows.isNotEmpty()) {
+                    item(key = "folder_bookmarks_heading") {
+                        PageSectionHeader(title = "书签", note = "${items.size} 条")
+                    }
+                }
+                itemsIndexed(rows, key = { _, row -> row.first.id }) { index, row ->
+                    val (item, timeLabel) = row
                     BookmarkSegmentedRow(
                         item = item,
                         index = children.size + index,
                         totalCount = total,
-                        isSelected = false,
-                        timeLabel = if (bucketOf(item, today, zone) <= DateBucket.YESTERDAY) {
-                            formatClock(item.createdAt)
-                        } else {
-                            formatDay(item.createdAt)
-                        },
-                        onClick = { onOpenItem(item.id) },
-                        onLongClick = {},
+                        timeLabel = timeLabel,
+                        onSelect = onSelect,
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = itemEnter,
+                            placementSpec = itemPlacement,
+                            fadeOutSpec = itemExit,
+                        ),
                     )
                 }
             }
@@ -237,11 +334,14 @@ internal fun CollectionScreen(
     }
 
     if (showNewDialog) {
-        TextInputDialog(
+        TextInputSheet(
             title = "新建子收藏夹",
-            label = "名称",
+            label = "子收藏夹名称",
             initial = "",
             confirm = "创建",
+            supportingText = folder?.let { "将在「${it.path}」下面创建子收藏夹。" },
+            placeholder = "例如：前端",
+            singleSegmentOnly = true,
             onDismiss = { showNewDialog = false },
             onConfirm = { name ->
                 showNewDialog = false
@@ -251,11 +351,13 @@ internal fun CollectionScreen(
     }
 
     if (renameDialog && folder != null) {
-        TextInputDialog(
+        TextInputSheet(
             title = "重命名收藏夹",
-            label = "名称",
+            label = "新名称",
             initial = folder.name,
             confirm = "重命名",
+            supportingText = "子收藏夹和书签所属路径会自动同步更新。",
+            singleSegmentOnly = true,
             onDismiss = { renameDialog = false },
             onConfirm = { name ->
                 renameDialog = false
@@ -275,6 +377,18 @@ internal fun CollectionScreen(
             },
         )
     }
+
+    if (confirmDeleteMany) {
+        ConfirmDeleteFoldersDialog(
+            folders = selectedChildFolders,
+            onDismiss = { confirmDeleteMany = false },
+            onConfirm = {
+                vm.deleteFolders(selectedChildFolders)
+                confirmDeleteMany = false
+                leaveFolderSelection()
+            },
+        )
+    }
 }
 
 /**
@@ -290,15 +404,26 @@ internal fun FolderSegmentedRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    selected: Boolean = false,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
+    val longPressHaptic = rememberLongPressHaptic()
+    // 这两个工厂是 @Composable，不能包进 remember；行现在本身就很少重组，无需缓存
     SegmentedListItem(
+        selected = selected,
         onClick = onClick,
-        onLongClick = onLongClick,
+        onLongClick = onLongClick?.let { callback ->
+            {
+                longPressHaptic()
+                callback()
+            }
+        },
         onLongClickLabel = "管理收藏夹",
-        shapes = ListItemDefaults.segmentedShapes(index = index, count = totalCount),
+        // Give every folder its own rounded surface, matching the home bookmark cards.
+        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
         colors = ListItemDefaults.segmentedColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
         ),
         leadingContent = {
             Surface(
@@ -330,13 +455,11 @@ internal fun FolderSegmentedRow(
 }
 
 /** 有子收藏夹的行才有的展开箭头，旋转指示展开/收起。 */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExpandChevron(expanded: Boolean) {
-    val motion = MaterialTheme.motionScheme
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = motion.fastSpatialSpec(),
+        animationSpec = XFlowMotion.specs.spatialFast(),
         label = "folder_chevron",
     )
     Icon(

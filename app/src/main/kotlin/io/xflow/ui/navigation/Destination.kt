@@ -37,6 +37,7 @@ enum class Destination(
         fun of(screen: Screen): Destination? = when (screen) {
             Screen.BookmarkList -> Bookmarks
             Screen.Collections, is Screen.FolderPage -> Collections
+            Screen.Trash -> null
             Screen.Settings -> Settings
             is Screen.Detail -> null
         }

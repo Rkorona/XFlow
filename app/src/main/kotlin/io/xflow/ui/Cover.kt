@@ -1,5 +1,7 @@
 package io.xflow.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,36 +47,50 @@ internal fun ItemCoverBox(
     var coverLoaded by remember(cover) { mutableStateOf(false) }
 
     val scheme = MaterialTheme.colorScheme
-    val palette = listOf(
-        scheme.primaryContainer to scheme.tertiaryContainer,
-        scheme.secondaryContainer to scheme.primaryContainer,
-        scheme.tertiaryContainer to scheme.secondaryContainer,
-    )
-    val (from, to) = palette[(item.host.hashCode() and Int.MAX_VALUE) % palette.size]
+    // 按域名的哈希在三组容器色里选一组；同一个站每次颜色一致。
+    // 不要在这里 `listOf(a to b, ...)`：每个封面每帧都会分配 3 个 Pair + 1 个 List。
+    val shade = (item.host.hashCode() and Int.MAX_VALUE) % 3
+    val from = when (shade) {
+        0 -> scheme.primaryContainer
+        1 -> scheme.secondaryContainer
+        else -> scheme.tertiaryContainer
+    }
+    val to = when (shade) {
+        0 -> scheme.tertiaryContainer
+        1 -> scheme.primaryContainer
+        else -> scheme.secondaryContainer
+    }
 
     Box(
         modifier = modifier.background(scheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
         if (!coverLoaded) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.linearGradient(listOf(from, to))),
-                contentAlignment = Alignment.Center,
+            // 封面加载完成时让占位层淡出（而不是瞬间抽走），图片本身有 Coil 的 crossfade。
+            AnimatedVisibility(
+                visible = !coverLoaded,
+                exit = fadeOut(XFlowMotion.specs.fadeFast()),
+                modifier = Modifier.fillMaxSize(),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    FaviconBadge(item, size = faviconSize)
-                    if (showHost) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = item.host,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 24.dp),
-                        )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(from, to))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        FaviconBadge(item, size = faviconSize)
+                        if (showHost) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = item.host,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 24.dp),
+                            )
+                        }
                     }
                 }
             }

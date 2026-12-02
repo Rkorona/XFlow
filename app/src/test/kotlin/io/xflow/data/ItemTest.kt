@@ -103,6 +103,35 @@ class ItemTest {
         assertEquals("改过的标题", edited.title)
     }
 
+    @Test
+    fun `item without raw json falls back to the stored raw when serialising`() {
+        // 列表查询为了省内存不读 raw 列，这些 Item 的 rawJson 是空串。
+        // 写回时必须用库里那份原始 JSON 兑底，否则扩展端写的未知字段就没了。
+        val fromDb = """
+            {
+              "schema": 1,
+              "id": "2dce0a4c5044",
+              "url": "https://example.com/a",
+              "extra": { "highlight": "选中的那句话" },
+              "future_field": 42
+            }
+        """.trimIndent()
+        val listed = Item.fromJson(fromDb).copy(rawJson = "")
+        assertFalse(listed.hasRawJson)
+
+        val json = JSONObject(listed.withEdits(title = "新标题").toJson(fromDb))
+        assertEquals("选中的那句话", json.getJSONObject("extra").getString("highlight"))
+        assertEquals(42, json.getInt("future_field"))
+        assertEquals("新标题", json.getString("title"))
+    }
+
+    @Test
+    fun `empty raw and empty base still produce a valid payload`() {
+        val json = JSONObject(sample().copy(rawJson = "").toJson(null))
+        assertEquals(1, json.getInt("schema"))
+        assertEquals(sample().id, json.getString("id"))
+    }
+
     private companion object {
         const val SYNC_SCHEMA = 1
     }

@@ -2,11 +2,18 @@ package io.xflow.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -18,7 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,18 +44,38 @@ import io.xflow.ui.navigation.FloatingNavBar
 import io.xflow.ui.navigation.FloatingNavBarDefaults
 
 sealed interface Screen {
+
     data object BookmarkList : Screen
     data object Collections : Screen
     data class FolderPage(val id: String) : Screen
     data class Detail(val id: String) : Screen
+    data object Trash : Screen
     data object Settings : Screen
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** 描述页面层级变化的方向；顶层页签互切不使用层级滑动。 */
+private enum class ScreenMotion { TopLevel, Forward, Backward }
+
+private fun Screen.isTopLevelDestination(): Boolean = when (this) {
+    Screen.BookmarkList, Screen.Collections, Screen.Settings -> true
+    is Screen.FolderPage, is Screen.Detail, Screen.Trash -> false
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun XFlowRoot(vm: AppViewModel) {
     var screen by remember { mutableStateOf<Screen>(Screen.BookmarkList) }
-    var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var screenMotion by remember { mutableStateOf(ScreenMotion.TopLevel) }
+    fun navigateTo(target: Screen, motion: ScreenMotion) {
+        if (target != screen) {
+            screenMotion = motion
+            screen = target
+        }
+    }
+    /** 多选状态装在一个稳定对象里，避免它一变就重建整棵子树（见 SelectionState）。 */
+    val selection = remember { SelectionState() }
+    /** 根布局只关心「有没有选中」，用派生状态把它和选中项的增删解耦。 */
+    val hasSelection by remember(selection) { derivedStateOf { selection.value.isNotEmpty() } }
     /** 列表下滑时整条导航栏滑走、上滑时回来；状态交给 M3E 的 scrollBehavior。 */
     val navScrollBehavior = FloatingToolbarDefaults.exitAlwaysScrollBehavior(
         exitDirection = FloatingToolbarExitDirection.Bottom,
@@ -56,6 +85,8 @@ fun XFlowRoot(vm: AppViewModel) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     val status by vm.status.collectAsStateWithLifecycle()
+    /** 转场 spec 是非 @Composable 的 lambda 里用的，先在这里取出来。 */
+    val motion = XFlowMotion.specs
 
     // 切页面时把导航栏放回展开位置，否则新页面上来就是滑走的状态
     LaunchedEffect(screen) { navScrollBehavior.state.offset = 0f }
@@ -72,70 +103,136 @@ fun XFlowRoot(vm: AppViewModel) {
 
     // 当前页签；详情页为 null（这些页面上不显示导航栏）
     val destination = Destination.of(screen)
-    // transitionSpec 不是 @Composable 上下文，motionScheme 必须在这里先取出来
-    val motionScheme = MaterialTheme.motionScheme
+    // 根布局自己铺底色：转场时两个页面都在缩放，缝隙里漏出来的不能是窗口白底。
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .nestedScroll(navScrollBehavior),
+    ) {
+        // 共享元素要跨页面绘制，作用域必须挂在 AnimatedContent 外面。
+        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+            val sharedScope = this
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    val topLevelSwitch = initialState.isTopLevelDestination() &&
+                        targetState.isTopLevelDestination()
+                    when {
+                        topLevelSwitch || screenMotion == ScreenMotion.TopLevel -> {
+                            // 首页 / 收藏夹 / 设置：轻微缩放交叉淡入，不制造层级位移。
+                            (fadeIn(motion.fade()) +
+                                scaleIn(
+                                    initialScale = 0.985f,
+                                    animationSpec = motion.spatial(),
+                                )) togetherWith
+                                (fadeOut(motion.fadeFast()) +
+                                    scaleOut(
+                                        targetScale = 1.012f,
+                                        animationSpec = motion.spatialFast(),
+                                    ))
+                        }
 
-    Box(modifier = Modifier.fillMaxSize().nestedScroll(navScrollBehavior)) {
-        AnimatedContent(
-            targetState = screen,
-            transitionSpec = {
-                fadeIn(motionScheme.fastEffectsSpec()) togetherWith
-                    fadeOut(motionScheme.fastEffectsSpec())
-            },
-            label = "root_screen_transition",
-        ) { current ->
-            when (current) {
-                Screen.BookmarkList -> BookmarkListScreen(
-                    vm = vm,
-                    selection = selection,
-                    onSelectionChange = { selection = it },
-                    onOpenItem = { id ->
-                        detailReturn = Screen.BookmarkList
-                        screen = Screen.Detail(id)
-                    },
-                    // 头像就是「我的账号」入口：同步配置、手动同步都在设置页
-                    onOpenSettings = {
-                        selection = emptySet()
-                        screen = Screen.Settings
-                    },
-                )
+                        screenMotion == ScreenMotion.Backward -> {
+                            // 返回：新页面从左侧恢复，当前页面向右退出。
+                            (slideInHorizontally(
+                                animationSpec = motion.spatial(),
+                                initialOffsetX = { -it / 10 },
+                            ) + fadeIn(motion.fade())) togetherWith
+                                (slideOutHorizontally(
+                                    animationSpec = motion.spatialFast(),
+                                    targetOffsetX = { it / 12 },
+                                ) + fadeOut(motion.fadeFast()))
+                        }
 
-                Screen.Collections -> CollectionsScreen(
-                    vm = vm,
-                    onOpenFolder = { id ->
-                        selection = emptySet()
-                        screen = Screen.FolderPage(id)
-                    },
-                )
+                        else -> {
+                            // 深入：新页面从右侧进入，上一层轻轻向左退让。
+                            (slideInHorizontally(
+                                animationSpec = motion.spatial(),
+                                initialOffsetX = { it / 10 },
+                            ) + fadeIn(motion.fade())) togetherWith
+                                (slideOutHorizontally(
+                                    animationSpec = motion.spatialFast(),
+                                    targetOffsetX = { -it / 12 },
+                                ) + fadeOut(motion.fadeFast()))
+                        }
+                    }
+                },
+                label = "root_screen_transition",
+            ) { current ->
+                // 详情页/列表行从这里拿 scope，共享元素才知道自己属于哪次转场。
+                CompositionLocalProvider(
+                    LocalSharedTransitionScope provides sharedScope,
+                    LocalNavAnimatedVisibilityScope provides this,
+                ) {
+                    when (current) {
+                        Screen.BookmarkList -> BookmarkListScreen(
+                            vm = vm,
+                            selection = selection,
+                            onOpenItem = { id ->
+                                detailReturn = Screen.BookmarkList
+                                navigateTo(Screen.Detail(id), ScreenMotion.Forward)
+                            },
+                            // 头像就是「我的账号」入口：同步配置、手动同步都在设置页
+                            onOpenSettings = {
+                                selection.clear()
+                                navigateTo(Screen.Settings, ScreenMotion.TopLevel)
+                            },
+                            onOpenCollections = {
+                                selection.clear()
+                                navigateTo(Screen.Collections, ScreenMotion.TopLevel)
+                            },
+                        )
 
-                is Screen.FolderPage -> CollectionScreen(
-                    vm = vm,
-                    folderId = current.id,
-                    onBack = {
-                        // 父级可能已被另一台设备删除，找不到就回收藏夹根页
-                        screen = vm.parentOf(current.id)?.let { Screen.FolderPage(it) }
-                            ?: Screen.Collections
-                    },
-                    onOpenFolder = { id ->
-                        selection = emptySet()
-                        screen = Screen.FolderPage(id)
-                    },
-                    onOpenItem = { id ->
-                        detailReturn = current
-                        screen = Screen.Detail(id)
-                    },
-                )
+                        Screen.Collections -> CollectionsScreen(
+                            vm = vm,
+                            onOpenFolder = { id ->
+                                selection.clear()
+                                navigateTo(Screen.FolderPage(id), ScreenMotion.Forward)
+                            },
+                            onOpenTrash = { navigateTo(Screen.Trash, ScreenMotion.Forward) },
+                        )
 
-                is Screen.Detail -> ItemDetailScreen(
-                    vm = vm,
-                    id = current.id,
-                    onBack = { screen = detailReturn },
-                )
+                        Screen.Trash -> TrashScreen(
+                            vm = vm,
+                            onBack = { navigateTo(Screen.Collections, ScreenMotion.Backward) },
+                            onOpenItem = { id ->
+                                detailReturn = Screen.Trash
+                                navigateTo(Screen.Detail(id), ScreenMotion.Forward)
+                            },
+                        )
 
-                Screen.Settings -> SettingsScreen(
-                    vm = vm,
-                    onBack = { screen = Screen.BookmarkList },
-                )
+                        is Screen.FolderPage -> CollectionScreen(
+                            vm = vm,
+                            folderId = current.id,
+                            onBack = {
+                                // 父级可能已被另一台设备删除，找不到就回收藏夹根页
+                                val parent = vm.parentOf(current.id)?.let { Screen.FolderPage(it) }
+                                    ?: Screen.Collections
+                                navigateTo(parent, ScreenMotion.Backward)
+                            },
+                            onOpenFolder = { id ->
+                                selection.clear()
+                                navigateTo(Screen.FolderPage(id), ScreenMotion.Forward)
+                            },
+                            onOpenItem = { id ->
+                                detailReturn = current
+                                navigateTo(Screen.Detail(id), ScreenMotion.Forward)
+                            },
+                        )
+
+                        is Screen.Detail -> ItemDetailScreen(
+                            vm = vm,
+                            id = current.id,
+                            onBack = { navigateTo(detailReturn, ScreenMotion.Backward) },
+                        )
+
+                        Screen.Settings -> SettingsScreen(
+                            vm = vm,
+                            onBack = { navigateTo(Screen.BookmarkList, ScreenMotion.TopLevel) },
+                        )
+                    }
+                }
             }
         }
 
@@ -158,11 +255,9 @@ fun XFlowRoot(vm: AppViewModel) {
 
         // 悬浮导航栏（仅顶层页面显示；多选时让位给上下文工具栏）
         AnimatedVisibility(
-            visible = destination != null && selection.isEmpty(),
-            enter = slideInVertically(motionScheme.defaultSpatialSpec()) { it } +
-                fadeIn(motionScheme.defaultEffectsSpec()),
-            exit = slideOutVertically(motionScheme.defaultSpatialSpec()) { it } +
-                fadeOut(motionScheme.defaultEffectsSpec()),
+            visible = destination != null && !hasSelection,
+            enter = slideInVertically(motion.spatial()) { it } + fadeIn(motion.fade()),
+            exit = slideOutVertically(motion.spatialFast()) { it } + fadeOut(motion.fadeFast()),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -172,8 +267,8 @@ fun XFlowRoot(vm: AppViewModel) {
                 current = destination,
                 onSelect = { target ->
                     if (destination != target) {
-                        selection = emptySet()
-                        screen = target.rootScreen()
+                        selection.clear()
+                        navigateTo(target.rootScreen(), ScreenMotion.TopLevel)
                     }
                 },
                 scrollBehavior = navScrollBehavior,

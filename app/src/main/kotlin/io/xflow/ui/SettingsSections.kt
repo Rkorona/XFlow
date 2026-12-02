@@ -31,6 +31,8 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -44,21 +46,11 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun GithubConfigSection(
-    owner: String,
-    repo: String,
-    branch: String,
-    device: String,
-    token: String,
-    hasToken: Boolean,
-    showToken: Boolean,
-    onOwnerChange: (String) -> Unit,
-    onRepoChange: (String) -> Unit,
-    onBranchChange: (String) -> Unit,
-    onDeviceChange: (String) -> Unit,
-    onTokenChange: (String) -> Unit,
-    onToggleToken: () -> Unit,
+    draft: SettingsDraft,
+    isTokenSaved: () -> Boolean,
+    /** 存/清 PAT 后自增：`settings.hasToken` 不是快照状态，靠它把「已保存」的标签刷新一次。 */
+    tokenEpoch: Int,
 ) {
-    SettingsSectionTitle("GitHub 仓库配置")
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -77,73 +69,74 @@ internal fun GithubConfigSection(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
-                    value = owner,
-                    onValueChange = onOwnerChange,
-                    label = { Text("仓库 Owner") },
-                    modifier = Modifier.weight(1f),
-                    shape = MaterialTheme.shapes.medium,
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = repo,
-                    onValueChange = onRepoChange,
-                    label = { Text("仓库名") },
-                    modifier = Modifier.weight(1f),
-                    shape = MaterialTheme.shapes.medium,
-                    singleLine = true,
-                )
+                ConfigField(draft.owner, "仓库 Owner", Modifier.weight(1f))
+                ConfigField(draft.repo, "仓库名", Modifier.weight(1f))
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
-                    value = branch,
-                    onValueChange = onBranchChange,
-                    label = { Text("分支") },
-                    modifier = Modifier.weight(1f),
-                    shape = MaterialTheme.shapes.medium,
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = device,
-                    onValueChange = onDeviceChange,
-                    label = { Text("本机标识") },
-                    modifier = Modifier.weight(1f),
-                    shape = MaterialTheme.shapes.medium,
-                    singleLine = true,
-                )
+                ConfigField(draft.branch, "分支", Modifier.weight(1f))
+                ConfigField(draft.device, "本机标识", Modifier.weight(1f))
             }
-            OutlinedTextField(
-                value = token,
-                onValueChange = onTokenChange,
-                label = {
-                    Text(if (hasToken) "PAT（已保存，留空不修改）" else "Personal Access Token")
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                singleLine = true,
-                visualTransformation = if (showToken) {
-                    VisualTransformation.None
-                } else {
-                    PasswordVisualTransformation()
-                },
-                trailingIcon = {
-                    IconButton(onClick = onToggleToken) {
-                        Icon(
-                            imageVector = if (showToken) {
-                                Icons.Default.VisibilityOff
-                            } else {
-                                Icons.Default.Visibility
-                            },
-                            contentDescription = if (showToken) "隐藏令牌" else "显示令牌",
-                        )
-                    }
-                },
-            )
+            TokenField(draft, isTokenSaved, tokenEpoch)
         }
     }
+}
+
+/**
+ * 单个配置输入框。状态以 [MutableState] 传入而不是传 String：
+ * 这样只有真正在输入的那个框会重组（父级从不读 `.value`）。
+ */
+@Composable
+private fun ConfigField(
+    state: MutableState<String>,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = state.value,
+        onValueChange = { state.value = it },
+        label = { Text(label) },
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        singleLine = true,
+    )
+}
+
+@Composable
+private fun TokenField(draft: SettingsDraft, isTokenSaved: () -> Boolean, tokenEpoch: Int) {
+    val showToken = draft.showToken.value
+    val hasToken = remember(tokenEpoch, draft.token.value) {
+        isTokenSaved() || draft.token.value.isNotBlank()
+    }
+    OutlinedTextField(
+        value = draft.token.value,
+        onValueChange = { draft.token.value = it },
+        label = {
+            Text(if (hasToken) "PAT（已保存，留空不修改）" else "Personal Access Token")
+        },
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        singleLine = true,
+        visualTransformation = if (showToken) {
+            VisualTransformation.None
+        } else {
+            PasswordVisualTransformation()
+        },
+        trailingIcon = {
+            IconButton(onClick = { draft.showToken.value = !showToken }) {
+                Icon(
+                    imageVector = if (showToken) {
+                        Icons.Default.VisibilityOff
+                    } else {
+                        Icons.Default.Visibility
+                    },
+                    contentDescription = if (showToken) "隐藏令牌" else "显示令牌",
+                )
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -153,10 +146,8 @@ internal fun MaintenanceSection(
     onFillMissingMeta: () -> Unit,
     onPurgeAged: () -> Unit,
     onPurgeAll: () -> Unit,
-    onClearToken: () -> Unit,
 ) {
-    SettingsSectionTitle("数据与维护")
-    val maintenanceCount = if (purgeable.total > purgeable.aged) 4 else 3
+    val maintenanceCount = if (purgeable.total > purgeable.aged) 3 else 2
     val segmentedColors = ListItemDefaults.segmentedColors(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     )
@@ -221,14 +212,10 @@ internal fun MaintenanceSection(
             content = { Text("清理超过 30 天的已删除项") },
         )
 
-        var nextIndex = 2
         if (purgeable.total > purgeable.aged) {
             SegmentedListItem(
                 onClick = onPurgeAll,
-                shapes = ListItemDefaults.segmentedShapes(
-                    index = nextIndex++,
-                    count = maintenanceCount,
-                ),
+                shapes = ListItemDefaults.segmentedShapes(index = 2, count = maintenanceCount),
                 colors = segmentedColors,
                 leadingContent = {
                     Icon(
@@ -248,14 +235,24 @@ internal fun MaintenanceSection(
                 },
             )
         }
+    }
+}
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun GithubAdvancedList(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onClearToken: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+        val specCount = if (expanded) 3 else 2
         SegmentedListItem(
             onClick = onClearToken,
-            shapes = ListItemDefaults.segmentedShapes(
-                index = nextIndex,
-                count = maintenanceCount,
+            shapes = ListItemDefaults.segmentedShapes(index = 0, count = specCount),
+            colors = ListItemDefaults.segmentedColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
-            colors = segmentedColors,
             leadingContent = {
                 Icon(
                     Icons.Default.KeyOff,
@@ -265,27 +262,16 @@ internal fun MaintenanceSection(
             },
             supportingContent = { Text("从本机安全存储中移除 GitHub PAT") },
             content = {
-                Text(
-                    text = "清除 PAT 令牌",
-                    color = MaterialTheme.colorScheme.error,
-                )
+                Text("清除 PAT 令牌", color = MaterialTheme.colorScheme.error)
             },
         )
-    }
-}
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-internal fun RepoSyncInfoSection(expanded: Boolean, onToggle: () -> Unit) {
-    SettingsSectionTitle("技术说明")
-    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-        val specCount = if (expanded) 2 else 1
         SegmentedListItem(
             onClick = onToggle,
             modifier = Modifier.semantics {
                 stateDescription = if (expanded) "已展开" else "已收起"
             },
-            shapes = ListItemDefaults.segmentedShapes(index = 0, count = specCount),
+            shapes = ListItemDefaults.segmentedShapes(index = 1, count = specCount),
             colors = ListItemDefaults.segmentedColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
@@ -308,11 +294,11 @@ internal fun RepoSyncInfoSection(expanded: Boolean, onToggle: () -> Unit) {
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(),
-            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
+            enter = expandVertically(XFlowMotion.specs.spatial()) + fadeIn(XFlowMotion.specs.fade()),
+            exit = shrinkVertically(XFlowMotion.specs.spatialFast()) + fadeOut(XFlowMotion.specs.fadeFast()),
         ) {
             SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(index = 1, count = 2),
+                shapes = ListItemDefaults.segmentedShapes(index = 2, count = 3),
                 colors = ListItemDefaults.segmentedColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),

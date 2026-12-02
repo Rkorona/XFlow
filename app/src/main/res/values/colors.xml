@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      窗口底色必须和 Compose 里的 colorScheme.background 一致：
+      页面转场（缩放/淡入）时如果内容没铺满，露出来的是这层窗户纸。
+      之前 Theme.XFlow 继承的是 Light 主题，深色模式下就会闪白。
+    -->
+    <color name="xflow_window_background">#FFF5F8F6</color>
+</resources>

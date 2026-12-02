@@ -85,8 +85,38 @@ fun AppViewModel.save(
 fun AppViewModel.setDeleted(item: Item, deleted: Boolean) {
     viewModelScope.launch {
         container.store.upsert(item.withEdits(deleted = deleted), dirty = true)
+        _status.value = if (deleted) "已移入回收站" else "已恢复收藏"
         reload()
+        reloadDeletedItems()
         schedulePush()
+    }
+}
+
+/** 重新抓取网页标题、摘要、封面与图标。 */
+fun AppViewModel.refreshMetadata(item: Item, onUpdated: (Item) -> Unit = {}) {
+    if (item.deleted) return
+    viewModelScope.launch {
+        container.store.enqueueMeta(listOf(item.id))
+        MetadataWorker.enqueue(container.appContext)
+        _status.value = "已重新排入网页信息抓取队列"
+
+        // 等待目标任务完成；按 ID 精确查询，不受队列总长度影响。
+        var completed = false
+        for (attempt in 0 until 30) {
+            delay(1_000)
+            if (!container.store.hasPendingMeta(item.id)) {
+                completed = true
+                break
+            }
+        }
+
+        reload()
+        if (completed) {
+            container.store.get(item.id)?.let(onUpdated)
+            _status.value = "网页信息已更新"
+        } else {
+            _status.value = "网页信息仍在后台抓取，稍后可重新查看"
+        }
     }
 }
 
@@ -139,11 +169,9 @@ fun AppViewModel.addTagTo(items: List<Item>, tag: String) {
     val clean = tag.trim()
     if (clean.isEmpty()) return
     viewModelScope.launch {
-        items.forEach { item ->
-            if (clean !in item.tags) {
-                container.store.upsert(item.withEdits(tags = item.tags + clean), dirty = true)
-            }
-        }
+        val changed = items.filter { clean !in it.tags }
+            .map { it.withEdits(tags = it.tags + clean) }
+        container.store.upsertAll(changed, dirty = true)
         reload()
         schedulePush()
     }
@@ -153,21 +181,16 @@ fun AppViewModel.setCollectionFor(items: List<Item>, name: String) {
     val path = Folder.normalize(name) ?: return
     viewModelScope.launch {
         ensureFolderChain(path)
-        items.forEach { item ->
-            if (path !in item.collections) {
-                container.store.upsert(
-                    item.withEdits(collections = item.collections + path),
-                    dirty = true,
-                )
-            }
-        }
+        val changed = items.filter { path !in it.collections }
+            .map { it.withEdits(collections = it.collections + path) }
+        container.store.upsertAll(changed, dirty = true)
         reload()
         schedulePush()
     }
 }
 fun AppViewModel.deleteMany(items: List<Item>) {
     viewModelScope.launch {
-        items.forEach { container.store.upsert(it.withEdits(deleted = true), dirty = true) }
+        container.store.upsertAll(items.map { it.withEdits(deleted = true) }, dirty = true)
         reload()
         schedulePush()
     }

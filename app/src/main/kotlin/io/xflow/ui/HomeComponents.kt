@@ -64,6 +64,14 @@ internal fun bucketOf(item: Item, today: LocalDate, zone: ZoneId): DateBucket {
     }
 }
 
+/** 行上的时间标签：今天/昨天显示时:分，更早显示月-日。 */
+internal fun timeLabelOf(item: Item, zone: ZoneId, today: LocalDate): String =
+    if (bucketOf(item, today, zone) <= DateBucket.YESTERDAY) {
+        formatClock(item.createdAt)
+    } else {
+        formatDay(item.createdAt)
+    }
+
 @Composable
 internal fun SectionHeader(title: String, count: Int? = null, modifier: Modifier = Modifier) {
     Row(

@@ -24,29 +24,43 @@ fun AppViewModel.createFolder(raw: String) {
     }
 }
 
-/** 删除收藏夹：子收藏夹一并墓碑，成员书签同步摘除。 */
-fun AppViewModel.deleteFolder(folder: Folder) {
+/** 删除单个收藏夹；与批量删除共用同一套级联处理。 */
+fun AppViewModel.deleteFolder(folder: Folder) = deleteFolders(listOf(folder))
+
+/**
+ * 批量删除收藏夹：若同时选择父级和子级会自动去重；每个被删根节点的子树一并墓碑，
+ * 成员书签只从这些收藏夹中移出，不删除书签本身。
+ */
+fun AppViewModel.deleteFolders(selected: List<Folder>) {
+    val requestedPaths = selected.map { it.path }.distinct()
+    if (requestedPaths.isEmpty()) return
+    val rootPaths = requestedPaths.filterNot { candidate ->
+        requestedPaths.any { parent -> parent != candidate && candidate.startsWith("$parent/") }
+    }
     viewModelScope.launch {
-        val doomed = container.store.allFolders().filter {
-            !it.deleted && (it.id == folder.id || it.path.startsWith("${folder.path}/"))
+        val allFolders = container.store.allFolders().filterNot { it.deleted }
+        val doomed = allFolders.filter { folder ->
+            rootPaths.any { root -> folder.path == root || folder.path.startsWith("$root/") }
         }
+        if (doomed.isEmpty()) return@launch
+
         val doomedPaths = doomed.map { it.path }.toSet()
-        doomed.forEach { f ->
-            container.store.upsertFolder(f.copy(deleted = true), dirty = true)
+        container.store.upsertFolders(doomed.map { it.copy(deleted = true) }, dirty = true)
+
+        // 一次读取活动书签，再统一剔除所选收藏夹路径，避免父子收藏夹重复扫描。
+        val detached = container.store.queryForUi().mapNotNull { item ->
+            val remaining = item.collections.filterNot { it in doomedPaths }
+            if (remaining != item.collections) item.withEdits(collections = remaining) else null
         }
-        // 把这些收藏夹从成员书签里摘掉（含子收藏夹的成员）
-        doomedPaths.forEach { path ->
-            container.store.query(collection = path).forEach { item ->
-                container.store.upsert(
-                    item.withEdits(collections = item.collections - doomedPaths),
-                    dirty = true,
-                )
-            }
-        }
-        _status.value = if (doomed.size > 1) {
-            "已删除收藏夹「${folder.name}」及其 ${doomed.size - 1} 个子收藏夹"
+        if (detached.isNotEmpty()) container.store.upsertAll(detached, dirty = true)
+
+        val actualRootPaths = rootPaths.filter { root -> doomed.any { it.path == root } }
+        val actualRoots = actualRootPaths.size
+        val childCount = (doomed.size - actualRoots).coerceAtLeast(0)
+        _status.value = if (actualRoots == 1) {
+            "已删除收藏夹「${actualRootPaths.single().substringAfterLast('/')}」及其 $childCount 个子收藏夹"
         } else {
-            "已删除收藏夹「${folder.name}」"
+            "已删除 $actualRoots 个收藏夹（含 $childCount 个子收藏夹）"
         }
         reload()
         schedulePush()
@@ -80,16 +94,17 @@ fun AppViewModel.renameFolder(folder: Folder, newName: String) {
         val renames = affected.map { f ->
             f to (newPath + f.path.removePrefix(folder.path))
         }
-        renames.forEach { (f, newPathForNode) ->
-            container.store.upsertFolder(f.copy(deleted = true), dirty = true)
-            container.store.upsertFolder(
-                Folder.create(path = newPathForNode, createdAt = f.createdAt),
-                dirty = true,
-            )
-        }
+        // 旧路径打墓碑 + 新路径重建，两个批量事务（旧写法是逐条 upsertFolder）
+        container.store.upsertFolders(renames.map { it.first.copy(deleted = true) }, dirty = true)
+        container.store.upsertFolders(
+            renames.map { (f, newPathForNode) ->
+                Folder.create(path = newPathForNode, createdAt = f.createdAt)
+            },
+            dirty = true,
+        )
         // 成员书签同步改写（父/子可能同时命中同一条，逐条替换幂等）
-        renames.forEach { (f, newPathForNode) ->
-            container.store.query(collection = f.path).forEach { item ->
+        val rewritten = renames.flatMap { (f, newPathForNode) ->
+            container.store.queryForUi(collection = f.path).map { item ->
                 val updated = item.collections.map { c ->
                     when {
                         c == f.path -> newPathForNode
@@ -97,11 +112,10 @@ fun AppViewModel.renameFolder(folder: Folder, newName: String) {
                         else -> c
                     }
                 }.distinct()
-                if (updated != item.collections) {
-                    container.store.upsert(item.withEdits(collections = updated), dirty = true)
-                }
+                if (updated != item.collections) item.withEdits(collections = updated) else null
             }
-        }
+        }.filterNotNull().distinctBy { it.id }
+        container.store.upsertAll(rewritten, dirty = true)
         _status.value = "已重命名为「$newPath」"
         reload()
         schedulePush()

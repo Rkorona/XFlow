@@ -34,7 +34,8 @@ fun AppViewModel.syncNow(announce: Boolean = true) {
             container.store.enqueueMeta(missingMeta)
             MetadataWorker.enqueue(container.appContext)
         }
-        reload()
+        // 什么都没拉下来/推上去时只需刷列表，不用再全表扫一遍标签和收藏夹聚合
+        if (outcome is SyncEngine.Outcome.UpToDate) reloadItems() else reload()
     }
 }
 
