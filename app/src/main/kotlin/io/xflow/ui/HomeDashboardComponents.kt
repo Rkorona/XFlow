@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -993,30 +994,50 @@ internal fun DashboardBookmarkGridCard(
             .padding(13.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FaviconBadge(
-                item = item,
-                size = 42.dp,
-                modifier = Modifier.bookmarkSharedElement(
+        // 顶部是封面（16:9），不是图标：网格是视觉浏览模式，密度让位给辨识度。
+        // 没有封面的条目 ItemCoverBox 自带占位（域名渐变 + favicon），不会是空白。
+        // 时间戳 / 选中勾叠在封面右上角。
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(14.dp))
+                .bookmarkSharedElement(
                     itemId = item.id,
-                    element = BookmarkSharedElementKey.Element.Favicon,
+                    element = BookmarkSharedElementKey.Element.Cover,
                 ),
+        ) {
+            ItemCoverBox(
+                item = item,
+                modifier = Modifier.fillMaxSize(),
+                faviconSize = 36.dp,
+                showHost = false,
             )
-            Spacer(Modifier.weight(1f))
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = "已选中",
-                    tint = colors.primary,
-                    modifier = Modifier.size(19.dp),
-                )
-            } else {
-                Text(
-                    text = timeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .background(
+                        color = colors.surface.copy(alpha = 0.82f),
+                        shape = CircleShape,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "已选中",
+                        tint = colors.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                } else {
+                    Text(
+                        text = timeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                    )
+                }
             }
         }
         Text(

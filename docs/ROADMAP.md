@@ -9,7 +9,9 @@
       Git 仓库，需要独立的存储，是 v2 的最大一块。
 - [ ] **收藏夹规范成文**：`Folder` 的 path 派生 id、`collections.json` 注册表格式、
       收藏夹墓碑规则目前只在代码注释里，需要一份 `docs/spec/collections-v1.md`。
-- [ ] **全文检索**：现在 `LIKE` 只够万条以内，量大后上 FTS4（ADR 未决问题 4）。
+- [ ] **全文检索**：现在 `LIKE` 只够万条以内（2026-12-03 调研：FTS4 的中文分词不可用，
+      trigram 需要 FTS5 + SQLite 3.34，即 API 31+，比 minSdk 29 高一档；量大后要么抬 minSdk
+      上 FTS5 trigram，要么保持 LIKE，见 `Store.kt` 检索注释）。
 - [ ] **跨设备恢复只剩 URL**：墓碑按 D6 只留最小事实，另一台设备上恢复只能拿到
       `canonical_url`。要么在回收站对「无标题的墓碑」给一句提示，要么把恢复改成
       "从 git 历史取删除前那版 blob"（多 1~2 个请求，能恢复全文）。

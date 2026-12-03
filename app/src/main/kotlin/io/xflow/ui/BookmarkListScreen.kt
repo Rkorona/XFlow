@@ -81,8 +81,11 @@ internal fun BookmarkListScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var tagDialog by remember { mutableStateOf(false) }
     var collectionDialog by remember { mutableStateOf(false) }
-    var sortMode by remember { mutableStateOf(HomeSortMode.NEWEST) }
-    var layoutMode by remember { mutableStateOf(HomeLayoutMode.LIST) }
+    // 排序/布局/分页数是用户的选择，住在 ViewModel 里（AnimatedContent 会销毁离场
+    // 页面，rememberSaveable 在这个导航方式下不会恢复），进详情再回来不丢。
+    val sortMode by vm.homeSortMode.collectAsStateWithLifecycle()
+    val layoutMode by vm.homeLayoutMode.collectAsStateWithLifecycle()
+    val visibleCount by vm.homeVisibleCount.collectAsStateWithLifecycle()
 
     val hasSelection by remember(selection) { derivedStateOf { selection.value.isNotEmpty() } }
     val selectionCount by remember(selection) { derivedStateOf { selection.value.size } }
@@ -104,11 +107,7 @@ internal fun BookmarkListScreen(
     }
     // 首页只渲染一页。几百条时把全部塞进 LazyColumn，虽然组合是懒的，但
     // remember(itemRows) 的映射、grid 分组、animateItem 的 key 表都是全量的。
-    var visibleCount by remember { mutableStateOf(HOME_PAGE_SIZE) }
-    // 换筛选 / 换排序等于换了结果集，回到第一页
-    LaunchedEffect(filter.query, filter.collection, filter.tag, sortMode) {
-        visibleCount = HOME_PAGE_SIZE
-    }
+    // 换筛选 / 换排序 = 换结果集，回第一页的重置在 ViewModel 的 setter 里做。
     val visibleRows = remember(itemRows, visibleCount) { itemRows.take(visibleCount) }
     val visibleGridRows = remember(visibleRows) { visibleRows.chunked(2) }
     val remaining = (itemRows.size - visibleRows.size).coerceAtLeast(0)
@@ -126,6 +125,7 @@ internal fun BookmarkListScreen(
     val layoutScope = rememberCoroutineScope()
     // 连点两个段时取消上一次切换，否则会停在半透明状态或者「点了没反应」。
     val switchJob = remember { mutableStateOf<Job?>(null) }
+    // 动画期间的临时登记；静态下与 layoutMode 相等，不需要跨页面存活。
     var requestedLayoutMode by remember { mutableStateOf(HomeLayoutMode.LIST) }
     fun switchLayoutMode(mode: HomeLayoutMode) {
         if (mode == requestedLayoutMode) return
@@ -133,7 +133,7 @@ internal fun BookmarkListScreen(
         switchJob.value?.cancel()
         switchJob.value = layoutScope.launch {
             bodyAlpha.animateTo(0f, motion.fadeFast())
-            layoutMode = mode
+            vm.setHomeLayoutMode(mode)
             bodyAlpha.animateTo(1f, motion.fade())
         }
     }
@@ -163,6 +163,9 @@ internal fun BookmarkListScreen(
             .background(MaterialTheme.colorScheme.surface),
     ) {
         LazyColumn(
+            // 滚动位置住在 ViewModel 里：页面被 AnimatedContent 销毁重建时不能丢，
+            // 否则从详情页返回会回到列表顶部。
+            state = vm.homeListState,
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
@@ -264,7 +267,7 @@ internal fun BookmarkListScreen(
                     title = listTitle,
                     count = displayedItems.size,
                     sortMode = sortMode,
-                    onSortModeChange = { sortMode = it },
+                    onSortModeChange = vm::setHomeSortMode,
                     layoutMode = layoutMode,
                     onLayoutModeChange = ::switchLayoutMode,
                 )
@@ -344,7 +347,7 @@ internal fun BookmarkListScreen(
                 item(key = "load_more") {
                     LoadMoreRow(
                         remaining = remaining,
-                        onLoadMore = { visibleCount += HOME_PAGE_SIZE },
+                        onLoadMore = vm::homeLoadMore,
                     )
                 }
             }
@@ -460,9 +463,6 @@ private fun Modifier.layoutSwitchLayer(alpha: State<Float>): Modifier = graphics
     scaleX = scale
     scaleY = scale
 }
-
-/** 首页每页渲染多少条。够填满 7~8 屏，同时把"几百条"挡在组合之外。 */
-private const val HOME_PAGE_SIZE = 100
 
 /**
  * 列表底部：显式"加载更多"。

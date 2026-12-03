@@ -26,7 +26,7 @@ internal data class BookmarkSharedElementKey(
     val itemId: String,
     val element: Element,
 ) {
-    enum class Element { Favicon, Title }
+    enum class Element { Favicon, Title, Cover }
 }
 
 /**
@@ -72,7 +72,10 @@ internal fun Modifier.bookmarkSharedElement(
 
             // 标题两端字号不同：按宽度等比缩放到目标 bounds，读起来像「同一个标题长大」，
             // 而不是两个标题淡入淡出。
-            BookmarkSharedElementKey.Element.Title -> this@bookmarkSharedElement.sharedBounds(
+            BookmarkSharedElementKey.Element.Title,
+            // 网格卡片封面 → 详情页大封面：两端都是 16:9 图块，同标题一样按宽度
+            // 等比缩放；无封面的条目两端都在画同一套占位（渐变 + favicon），观感一致。
+            BookmarkSharedElementKey.Element.Cover -> this@bookmarkSharedElement.sharedBounds(
                 sharedContentState = state,
                 animatedVisibilityScope = visibilityScope,
                 enter = fadeIn(motion.fade()),

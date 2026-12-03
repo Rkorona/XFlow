@@ -27,6 +27,9 @@ data class UiStatus(
     val onAction: (() -> Unit)? = null,
 )
 
+/** 首页每页渲染多少条。够填满 7~8 屏，同时把"几百条"挡在组合之外。 */
+internal const val HOME_PAGE_SIZE = 100
+
 class AppViewModel(internal val container: AppContainer) : ViewModel() {
 
     private val _items = MutableStateFlow<List<Item>>(emptyList())
@@ -94,13 +97,65 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
         viewModelScope.launch { syncNow(announce = false) }
     }
 
-    fun setQuery(q: String) = _filter.update { it.copy(query = q) }
+    // ---- 首页的视图偏好 ----
+    // 屏幕内容会被 AnimatedContent 整体销毁重建（它不做 SaveableStateProvider），
+    // rememberSaveable 在返回时不恢复；这些状态必须住在 ViewModel 里才能跨页面存活。
+
+    private val _homeSortMode = MutableStateFlow(HomeSortMode.NEWEST)
+    internal val homeSortMode = _homeSortMode.asStateFlow()
+
+    private val _homeLayoutMode = MutableStateFlow(HomeLayoutMode.LIST)
+    internal val homeLayoutMode = _homeLayoutMode.asStateFlow()
+
+    /** 首页分页渲染的可见条数。进详情再回来丢掉它，滚动位置会被餉回顶部。 */
+    private val _homeVisibleCount = MutableStateFlow(HOME_PAGE_SIZE)
+    val homeVisibleCount = _homeVisibleCount.asStateFlow()
+
+    /**
+     * 首页的滚动位置。
+     *
+     * 必须住在这里：`LazyColumn` 默认用内部的 `rememberLazyListState()`，而根导航的
+     * `AnimatedContent` 在离开首页时直接销毁整棵子树（它没有 `SaveableStateProvider`），
+     * 滚动位置会跟着一起没——表现就是「进详情再返回，回到列表顶部」。
+     */
+    internal val homeListState = androidx.compose.foundation.lazy.LazyListState()
+
+    /** 换排序等于换了结果集，回第一页（与换筛选同理）。 */
+    internal fun setHomeSortMode(mode: HomeSortMode) {
+        if (_homeSortMode.value == mode) return
+        _homeSortMode.value = mode
+        resetHomePaging()
+    }
+
+    /** 结果集变了：分页回第一页，并（在能拿到布局时）滚回顶部。 */
+    internal fun resetHomePaging() {
+        _homeVisibleCount.value = HOME_PAGE_SIZE
+        viewModelScope.launch {
+            runCatching { homeListState.scrollToItem(0) }
+        }
+    }
+
+    internal fun setHomeLayoutMode(mode: HomeLayoutMode) {
+        _homeLayoutMode.value = mode
+    }
+
+    /** 「加载更多」；进详情再回来不能重置，否则滚动位置被餉回顶部。 */
+    fun homeLoadMore() {
+        _homeVisibleCount.value += HOME_PAGE_SIZE
+    }
+
+    fun setQuery(q: String) = _filter.update {
+        resetHomePaging()   // 换了结果集，回第一页
+        it.copy(query = q)
+    }
 
     fun setCollection(name: String?) = _filter.update {
+        resetHomePaging()
         it.copy(collection = name, tag = null)
     }
 
     fun setTag(name: String?) = _filter.update {
+        resetHomePaging()
         it.copy(tag = name, collection = null)
     }
 

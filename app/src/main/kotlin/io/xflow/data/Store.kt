@@ -208,12 +208,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
             args += like; args += like; args += like
         }
         if (!collection.isNullOrBlank()) {
-            where.append(" AND collections LIKE ?")
-            args += "%\"$collection\"%"
+            where.append(" AND (").append(memberLikePatterns(collection).joinToString(" OR ") { "collections LIKE ?" }).append(")")
+            args += memberLikePatterns(collection)
         }
         if (!tag.isNullOrBlank()) {
-            where.append(" AND tags LIKE ?")
-            args += "%\"$tag\"%"
+            where.append(" AND (").append(memberLikePatterns(tag).joinToString(" OR ") { "tags LIKE ?" }).append(")")
+            args += memberLikePatterns(tag)
         }
         return where.toString() to args.toTypedArray()
     }
@@ -638,3 +638,19 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
 
 /** 待抓取元数据的队列项。 */
 data class PendingMeta(val id: String, val attempts: Int)
+
+/**
+ * 成员关系（collections / tags）在 items 列里的 LIKE 匹配模式。
+ *
+ * 列表查询是对**原始 JSON 文本**做 LIKE，而 Android 的 org.json 序列化时会把
+ * `/` 转义成 `\/`，扩展端 JS 的 JSON.stringify 不转义 —— 同一个子收藏夹成员
+ * 在列里可能是 `["Harness/OpenCode"]` 也可能是 `["Harness\\/OpenCode"]`，
+ * 两种形态都要匹配，否则子收藏夹页永远查不到成员（顶层收藏夹不受影响）。
+ */
+internal fun memberLikePatterns(value: String): List<String> {
+    val plain = "%\"$value\"%"
+    if ('/' !in value) return listOf(plain)
+    // `\/` 形态：路径里的每个 `/` 前都加反斜杠
+    val escaped = "%\"${value.replace("/", "\\/")}\"%"
+    return listOf(plain, escaped)
+}

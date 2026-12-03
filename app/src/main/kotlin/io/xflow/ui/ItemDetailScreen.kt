@@ -265,12 +265,17 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
         ) {
             // 封面只在详情页出现：列表保持密度，一屏能看 8~10 条。
             // 页面没有 og:image（如登录页 / 单页应用）或图片加载失败时，画占位封面。
+            // 与网格卡片的封面块接成共享元素转场（列表行没有封面，不参与配对）。
             ItemCoverBox(
                 item = current,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .clip(MaterialTheme.shapes.large),
+                    .clip(MaterialTheme.shapes.large)
+                    .bookmarkSharedElement(
+                        itemId = current.id,
+                        element = BookmarkSharedElementKey.Element.Cover,
+                    ),
             )
             PageSectionHeader(
                 title = "网页信息",

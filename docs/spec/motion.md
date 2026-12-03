@@ -30,10 +30,13 @@
 
 - `Screens.kt` 用 `SharedTransitionLayout` 包住根 `AnimatedContent`，通过
   `LocalSharedTransitionScope` / `LocalNavAnimatedVisibilityScope` 下发，组件只写
-  `Modifier.bookmarkSharedElement(itemId, Favicon|Title)`。
+  `Modifier.bookmarkSharedElement(itemId, Favicon|Title|Cover)`。
 - 图标用 `sharedElement`；标题用 `sharedBounds` + `ResizeMode.scaleToBounds(FillWidth)`
   （字号不同，等比缩放比两个标题交叉淡入自然）。
-- 目标端必须有同一个 key 的落点：详情页「网页信息」卡片的图标 + 标题。
+- 网格卡片的封面块与详情页大封面也是 `sharedBounds`（元素 `Cover`，两端都是 16:9）：
+  封面块从卡片顶部「长」进详情页顶部。列表行没有封面，从列表进详情时不参与配对，
+  图标 / 标题照常动。
+- 目标端必须有同一个 key 的落点：详情页「网页信息」卡片的图标 + 标题 + 顶部大封面。
 - 没有根作用域（preview）或系统动画缩放为 0 时，该 modifier 原样返回。
 
 ## 列表 ↔ 网格
