@@ -19,6 +19,7 @@ function fakeFetch(handler) {
       method: init.method ?? 'GET',
       body: init.body ? JSON.parse(init.body) : undefined,
       headers: init.headers ?? {},
+      cache: init.cache,
     };
     calls.push(req);
     const res = await handler(req, calls.length);
@@ -244,4 +245,25 @@ test('网络错误按瞬时错误重试，超时会变成 NetworkError', async (
   const gh = new GitHub({ ...CONFIG, fetchImpl });
   await gh.pushItems(PUSH, 'msg');
   assert.equal(fetchImpl.calls.at(-1).method, 'PATCH');
+});
+
+test('所有请求都禁用 HTTP 缓存（否则 ref 读到旧 head，重试永远是 422）', async () => {
+  // GitHub 返回 cache-control: max-age=60，浏览器会缓存 GET ref；
+  // 不显式 no-store 的话，重试拿到的还是同一个旧 sha。
+  const seen = [];
+  const fetchImpl = fakeFetch((req, n) => {
+    seen.push(req);
+    if (req.url.endsWith('/git/ref/heads/main')) {
+      return { status: 200, body: { object: { sha: 'head1' } } };
+    }
+    if (req.method === 'GET') return { status: 200, body: { tree: { sha: 'tree0' } } };
+    return { status: 200, body: { sha: `sha${n}` } };
+  });
+  const gh = new GitHub({ ...CONFIG, fetchImpl });
+  await gh.pushItems(PUSH, 'msg');
+  assert.equal(seen.length, 5);
+  assert.ok(
+    fetchImpl.calls.every((c) => c.cache === 'no-store'),
+    '每个请求都必须带 cache: no-store',
+  );
 });

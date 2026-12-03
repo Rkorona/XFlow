@@ -116,6 +116,10 @@ export class GitHub {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
+        // GitHub 的响应带 `cache-control: public, max-age=60`，浏览器的 fetch 会照办。
+        // 读 head ref 拿到旧 sha 时，PATCH 永远是非快进（422），而且重试读的还是同一份缓存
+        // —— 表现为"推送失败，过一分钟再点又成功"。必须显式绕过 HTTP 缓存。
+        cache: 'no-store',
         signal: controller?.signal,
       });
     } catch (e) {
