@@ -194,3 +194,10 @@ code {
   color: var(--muted);
   margin: 6px 0 18px;
 }
+
+/* 上一次推送失败的原因：贴在队列提示下面，别和普通状态抢注意力 */
+.status.error {
+  color: #f87171;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

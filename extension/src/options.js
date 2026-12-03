@@ -40,9 +40,25 @@ async function load() {
   await refreshPending();
 }
 
+/** 上一次推送失败的原因（失败时记在 storage.local，重启浏览器也还在）。 */
+async function refreshLastError() {
+  const lastError = await queue.getLastError();
+  if (!lastError) {
+    $('last-error').textContent = '';
+    return;
+  }
+  const at = new Date(lastError.at);
+  const time = Number.isNaN(at.getTime())
+    ? ''
+    : `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const status = lastError.status ? `（HTTP ${lastError.status}）` : '';
+  $('last-error').textContent = `上次推送失败${time ? ` ${time}` : ''}${status}：${lastError.message}`;
+}
+
 async function refreshPending() {
   const pending = await queue.pendingCount();
   if (pending > 0) setStatus(`队列中有 ${pending} 条待推送`);
+  await refreshLastError();
 }
 
 $('save').addEventListener('click', async () => {
@@ -59,6 +75,7 @@ $('save').addEventListener('click', async () => {
     setStatus(`已保存，推送 ${result.pushed ?? 0} 条（队列剩 ${await queue.pendingCount()} 条）`);
   } catch (error) {
     setStatus(`已保存，但推送失败：${error?.message ?? error}`);
+    await refreshLastError();
   }
 });
 
@@ -87,6 +104,7 @@ $('flush').addEventListener('click', async () => {
     );
   } catch (error) {
     setStatus(`推送失败：${error?.message ?? error}`);
+    await refreshLastError();
   }
 });
 

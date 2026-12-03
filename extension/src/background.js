@@ -88,7 +88,8 @@ async function handleSave(payload) {
   }
 
   try {
-    const result = await queue.flush();
+    // 不能只调 flush()：它可能共享到"入队之前就开始"的那一轮，会漏掉刚存的这条
+    const result = await queue.flushUntilGone(item);
     return { ok: true, item, queued: 0, ...result };
   } catch (error) {
     return { ok: true, item, queued, message: `已暂存（推送失败：${error?.message ?? error}）` };

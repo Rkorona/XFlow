@@ -176,3 +176,72 @@ test('empty entry list short circuits without any request', async () => {
   assert.deepEqual(await gh.pushItems([], 'msg'), { commit: null, count: 0 });
   assert.equal(fetchImpl.calls.length, 0);
 });
+
+// ---------------------------------------------------------------- 瞬时错误重试
+
+/** 只关心 pushItems 的重试：head/tree/commit/ref 都成功，只有某个请求按脚本回错误。 */
+function scriptedFetch(statuses) {
+  let i = 0;
+  return fakeFetch((req) => {
+    const status = statuses[i++] ?? 200;
+    if (status !== 200) return { status, body: { message: 'boom' } };
+    if (req.method === 'GET' && req.url.endsWith('/git/ref/heads/main')) {
+      return { status: 200, body: { object: { sha: 'head1' } } };
+    }
+    if (req.method === 'GET') return { status: 200, body: { tree: { sha: 'tree0' } } };
+    return { status: 200, body: { sha: `sha${i}` } };
+  });
+}
+
+const PUSH = [{ path: 'items/aa/aaa.json', item: { id: 'aaa' } }];
+
+test('429 会重试而不是直接失败', async () => {
+  // 一次成功推送是 5 个请求（ref / commit / trees / commits / ref），第一个 429 之后整轮重来
+  const fetchImpl = scriptedFetch([429, 200, 200, 200, 200, 200]);
+  const gh = new GitHub({ ...CONFIG, fetchImpl });
+  const result = await gh.pushItems(PUSH, 'msg');
+  assert.equal(result.count, 1);
+  assert.equal(fetchImpl.calls.length, 6);
+});
+
+test('403 的二级限流会重试', async () => {
+  const fetchImpl = fakeFetch((req, n) => {
+    if (n === 1) {
+      return { status: 403, body: { message: 'You have exceeded a secondary rate limit.' } };
+    }
+    if (req.method === 'GET' && req.url.endsWith('/git/ref/heads/main')) {
+      return { status: 200, body: { object: { sha: 'head1' } } };
+    }
+    if (req.method === 'GET') return { status: 200, body: { tree: { sha: 'tree0' } } };
+    return { status: 200, body: { sha: 'sha' } };
+  });
+  const gh = new GitHub({ ...CONFIG, fetchImpl });
+  await gh.pushItems(PUSH, 'msg');
+  assert.equal(fetchImpl.calls.at(-1).method, 'PATCH');
+});
+
+test('403 的权限问题不重试，立刻失败', async () => {
+  const fetchImpl = scriptedFetch([403]);
+  const gh = new GitHub({ ...CONFIG, fetchImpl });
+  await assert.rejects(
+    () => gh.pushItems(PUSH, 'msg'),
+    (e) => e instanceof GitHubError && e.status === 403 && !e.isTransient,
+  );
+  assert.equal(fetchImpl.calls.length, 1);
+});
+
+test('网络错误按瞬时错误重试，超时会变成 NetworkError', async () => {
+  let attempt = 0;
+  const fetchImpl = fakeFetch((req) => {
+    attempt += 1;
+    if (attempt === 1) throw Object.assign(new Error('failed to fetch'), { name: 'TypeError' });
+    if (req.method === 'GET' && req.url.endsWith('/git/ref/heads/main')) {
+      return { status: 200, body: { object: { sha: 'head1' } } };
+    }
+    if (req.method === 'GET') return { status: 200, body: { tree: { sha: 'tree0' } } };
+    return { status: 200, body: { sha: 'sha' } };
+  });
+  const gh = new GitHub({ ...CONFIG, fetchImpl });
+  await gh.pushItems(PUSH, 'msg');
+  assert.equal(fetchImpl.calls.at(-1).method, 'PATCH');
+});

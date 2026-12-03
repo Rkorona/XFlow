@@ -5,6 +5,30 @@
  * "一次推送 = 1 个 commit = 3 个内容创建请求"。
  */
 
+const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_ATTEMPTS = 5;
+
+/** 网络层失败（断网 / service worker 被挂起 / 超时）：一律按瞬时错误重试。 */
+export class NetworkError extends Error {
+  constructor(message, cause) {
+    super(message);
+    this.name = 'NetworkError';
+    this.cause = cause;
+  }
+
+  get isTransient() {
+    return true;
+  }
+
+  get isConflict() {
+    return false;
+  }
+
+  get isAuth() {
+    return false;
+  }
+}
+
 export class GitHubError extends Error {
   constructor(status, message, body) {
     super(message);
@@ -19,6 +43,20 @@ export class GitHubError extends Error {
 
   get isAuth() {
     return this.status === 401 || this.status === 403;
+  }
+
+  /**
+   * 值得重试的瞬时错误。
+   *
+   * 除了 5xx，重点是 **403 的二级限流**（body 里带 "rate limit"）和 429：
+   * GitHub 对"内容创建"类请求比普通请求苛刻得多，手机端 + 扩展同时推时很容易擦到边，
+   * 这类错误等几秒重试就能过，不该直接判失败。
+   */
+  get isTransient() {
+    if (this.status === 408 || this.status === 429) return true;
+    if (this.status >= 500) return true;
+    if (this.status === 403) return /rate limit|abuse/i.test(this.body ?? '');
+    return false;
   }
 }
 
@@ -70,11 +108,23 @@ export class GitHub {
     };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
 
-    const res = await this.fetch(url, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
+    let res;
+    try {
+      res = await this.fetch(url, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller?.signal,
+      });
+    } catch (e) {
+      // 断网、SW 被回收、以及卡住的请求（超时）都归成瞬时错误，交给上层重试。
+      const reason = e?.name === 'AbortError' ? `请求超时（${REQUEST_TIMEOUT_MS}ms）` : e?.message ?? e;
+      throw new NetworkError(`网络错误：${reason}`, e);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     const text = await res.text();
     if (!res.ok) throw new GitHubError(res.status, describe(res.status, text), text);
     return text ? JSON.parse(text) : null;
@@ -124,8 +174,9 @@ export class GitHub {
         else await this.createRef(commit);
         return { commit, count: files.length };
       } catch (e) {
-        // 另一台设备在这期间推过 → ref 非快进，重读 head 再试
-        if (!(e instanceof GitHubError) || !e.isConflict || ++attempt >= 5) throw e;
+        // 两种可重试：另一台设备在这期间推过（409/422 非快进），或者瞬时错误（限流/5xx/断网）
+        const retryable = e?.isConflict || e?.isTransient;
+        if (!retryable || ++attempt >= MAX_ATTEMPTS) throw e;
         await sleep(300 * 2 ** attempt);
       }
     }
