@@ -114,7 +114,8 @@ internal fun TagsScreen(
                     Text("还没有标签", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "在书签详情页的「分类整理」里添加标签，之后就能在这里统一改名、合并或删除。",
+                        "标签来自书签：长按首页任意一条 → 工具栏「标签」→ 选已有或直接新建，" +
+                            "也可以进书签详情的「分类整理」。之后就能在这里统一改名、合并或删除。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
