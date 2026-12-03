@@ -22,18 +22,18 @@ fun AppViewModel.addUrl(url: String, title: String? = null) {
                 device = container.settings.device,
             )
         }.getOrElse { error ->
-            _status.value = error.message ?: "无法识别的 URL"
+            announce(error.message ?: "无法识别的 URL")
             return@launch
         }
         val existing = container.store.get(item.id)
         if (existing != null && !existing.deleted) {
-            _status.value = "已在收藏中：${existing.title ?: existing.host}"
+            announce("已在收藏中：${existing.title ?: existing.host}")
             return@launch
         }
         container.store.upsert(item, dirty = true)
         container.store.enqueueMeta(listOf(item.id))
         MetadataWorker.enqueue(container.appContext)
-        _status.value = "已收藏，正在抓取标题…"
+        announce("已收藏，正在抓取标题…")
         reload()
         schedulePush()
     }
@@ -48,12 +48,12 @@ fun AppViewModel.fillMissingMetadata() {
     viewModelScope.launch {
         val ids = container.store.idsMissingMeta()
         if (ids.isEmpty()) {
-            _status.value = "没有需要补全的条目"
+            announce("没有需要补全的条目")
             return@launch
         }
         container.store.enqueueMeta(ids)
         MetadataWorker.enqueue(container.appContext)
-        _status.value = "已排入 ${ids.size} 条，后台抓取中…"
+        announce("已排入 ${ids.size} 条，后台抓取中…")
 
         for (attempt in 0 until 30) {
             delay(2_000)
@@ -83,9 +83,14 @@ fun AppViewModel.save(
 }
 
 fun AppViewModel.setDeleted(item: Item, deleted: Boolean) {
+    // 删除一律走可撤销的那条路径，避免出现「有的删除能撤销、有的不能」
+    if (deleted) {
+        deleteWithUndo(listOf(item))
+        return
+    }
     viewModelScope.launch {
-        container.store.upsert(item.withEdits(deleted = deleted), dirty = true)
-        _status.value = if (deleted) "已移入回收站" else "已恢复收藏"
+        container.store.upsert(item.withEdits(deleted = false), dirty = true)
+        announce("已恢复收藏")
         reload()
         reloadDeletedItems()
         schedulePush()
@@ -98,7 +103,7 @@ fun AppViewModel.refreshMetadata(item: Item, onUpdated: (Item) -> Unit = {}) {
     viewModelScope.launch {
         container.store.enqueueMeta(listOf(item.id))
         MetadataWorker.enqueue(container.appContext)
-        _status.value = "已重新排入网页信息抓取队列"
+        announce("已重新排入网页信息抓取队列")
 
         // 等待目标任务完成；按 ID 精确查询，不受队列总长度影响。
         var completed = false
@@ -113,9 +118,9 @@ fun AppViewModel.refreshMetadata(item: Item, onUpdated: (Item) -> Unit = {}) {
         reload()
         if (completed) {
             container.store.get(item.id)?.let(onUpdated)
-            _status.value = "网页信息已更新"
+            announce("网页信息已更新")
         } else {
-            _status.value = "网页信息仍在后台抓取，稍后可重新查看"
+            announce("网页信息仍在后台抓取，稍后可重新查看")
         }
     }
 }
@@ -129,7 +134,7 @@ fun AppViewModel.updateUrl(item: Item, newUrl: String) {
     val trimmed = newUrl.trim()
     viewModelScope.launch {
         val canonical = runCatching { Canonicalizer.canonicalize(trimmed) }.getOrElse {
-            _status.value = it.message ?: "无法识别的 URL"
+            announce(it.message ?: "无法识别的 URL")
             return@launch
         }
         val newId = Canonicalizer.itemId(canonical)
@@ -138,11 +143,11 @@ fun AppViewModel.updateUrl(item: Item, newUrl: String) {
                 item.copy(url = trimmed, updatedAt = Item.nowIso()),
                 dirty = true,
             )
-            _status.value = "链接已更新"
+            announce("链接已更新")
         } else {
             val existing = container.store.get(newId)
             if (existing != null && !existing.deleted) {
-                _status.value = "该链接已在收藏中：${existing.title ?: existing.host}"
+                announce("该链接已在收藏中：${existing.title ?: existing.host}")
                 return@launch
             }
             val fresh = Item.create(
@@ -156,7 +161,7 @@ fun AppViewModel.updateUrl(item: Item, newUrl: String) {
             )
             container.store.upsert(item.withEdits(deleted = true), dirty = true)
             container.store.upsert(fresh, dirty = true)
-            _status.value = "链接已更新，元数据将重新抓取"
+            announce("链接已更新，元数据将重新抓取")
             container.store.enqueueMeta(listOf(fresh.id))
             MetadataWorker.enqueue(container.appContext)
         }
@@ -188,10 +193,40 @@ fun AppViewModel.setCollectionFor(items: List<Item>, name: String) {
         schedulePush()
     }
 }
-fun AppViewModel.deleteMany(items: List<Item>) {
+/**
+ * 软删除 + 可撤销：Snackbar 上给一个「撤销」，点一下按**删除前的快照**恢复。
+ *
+ * 用快照而不是 id：删除后同步可能把本地行拉成最小墓碑（只剩 canonical_url），
+ * 到那时候再按 id 查就只能恢复出一个空壳。
+ */
+fun AppViewModel.deleteWithUndo(items: List<Item>) {
+    if (items.isEmpty()) return
     viewModelScope.launch {
         container.store.upsertAll(items.map { it.withEdits(deleted = true) }, dirty = true)
         reload()
+        reloadDeletedItems()
+        schedulePush()
+        announce(
+            UiStatus(
+                text = if (items.size == 1) {
+                    "已移入回收站（收藏夹页可恢复）"
+                } else {
+                    "已移入回收站 ${items.size} 条（收藏夹页可恢复）"
+                },
+                actionLabel = "撤销",
+                onAction = { restoreMany(items) },
+            ),
+        )
+    }
+}
+
+/** 按删除前的快照恢复一批条目；下次推送会把仓库里的墓碑改回正常条目。 */
+private fun AppViewModel.restoreMany(items: List<Item>) {
+    viewModelScope.launch {
+        container.store.upsertAll(items.map { it.withEdits(deleted = false) }, dirty = true)
+        announce(if (items.size == 1) "已恢复收藏" else "已恢复 ${items.size} 条收藏")
+        reload()
+        reloadDeletedItems()
         schedulePush()
     }
 }

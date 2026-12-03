@@ -340,7 +340,7 @@ internal fun BookmarkListScreen(
                 onTag = { tagDialog = true },
                 onCollection = { collectionDialog = true },
                 onDelete = {
-                    vm.deleteMany(selectedItems())
+                    vm.deleteWithUndo(selectedItems())
                     selection.clear()
                 },
                 onClear = { selection.clear() },

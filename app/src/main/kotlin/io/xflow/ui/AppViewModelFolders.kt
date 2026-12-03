@@ -13,12 +13,12 @@ import kotlinx.coroutines.launch
 fun AppViewModel.createFolder(raw: String) {
     val path = Folder.normalize(raw)
     if (path == null) {
-        _status.value = "收藏夹名不能为空"
+        announce("收藏夹名不能为空")
         return
     }
     viewModelScope.launch {
         ensureFolderChain(path)
-        _status.value = "已创建收藏夹「$path」"
+        announce("已创建收藏夹「$path」")
         reload()
         schedulePush()
     }
@@ -57,11 +57,13 @@ fun AppViewModel.deleteFolders(selected: List<Folder>) {
         val actualRootPaths = rootPaths.filter { root -> doomed.any { it.path == root } }
         val actualRoots = actualRootPaths.size
         val childCount = (doomed.size - actualRoots).coerceAtLeast(0)
-        _status.value = if (actualRoots == 1) {
-            "已删除收藏夹「${actualRootPaths.single().substringAfterLast('/')}」及其 $childCount 个子收藏夹"
-        } else {
-            "已删除 $actualRoots 个收藏夹（含 $childCount 个子收藏夹）"
-        }
+        announce(
+            if (actualRoots == 1) {
+                "已删除收藏夹「${actualRootPaths.single().substringAfterLast('/')}」及其 $childCount 个子收藏夹"
+            } else {
+                "已删除 $actualRoots 个收藏夹（含 $childCount 个子收藏夹）"
+            },
+        )
         reload()
         schedulePush()
     }
@@ -75,11 +77,11 @@ fun AppViewModel.deleteFolders(selected: List<Folder>) {
 fun AppViewModel.renameFolder(folder: Folder, newName: String) {
     val clean = newName.trim()
     if (clean.isEmpty()) {
-        _status.value = "名称不能为空"
+        announce("名称不能为空")
         return
     }
     if ('/' in clean) {
-        _status.value = "名称不能包含 /"
+        announce("名称不能包含 /")
         return
     }
     viewModelScope.launch {
@@ -116,7 +118,7 @@ fun AppViewModel.renameFolder(folder: Folder, newName: String) {
             }
         }.filterNotNull().distinctBy { it.id }
         container.store.upsertAll(rewritten, dirty = true)
-        _status.value = "已重命名为「$newPath」"
+        announce("已重命名为「$newPath」")
         reload()
         schedulePush()
     }

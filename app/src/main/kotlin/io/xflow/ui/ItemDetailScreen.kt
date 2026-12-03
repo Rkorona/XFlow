@@ -471,7 +471,7 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    vm.setDeleted(dialogItem, deleted = true)
+                    vm.deleteWithUndo(listOf(dialogItem))
                     onBack()
                 }) { Text("移入回收站", color = MaterialTheme.colorScheme.error) }
             },

@@ -30,10 +30,10 @@ fun AppViewModel.importHtml(raw: String) {
     viewModelScope.launch {
         val parsed = BookmarkHtml.parse(raw)
         if (parsed.isEmpty()) {
-            _status.value = "没有识别到任何书签"
+            announce("没有识别到任何书签")
             return@launch
         }
-        _status.value = "正在导入 ${parsed.size} 条…"
+        announce("正在导入 ${parsed.size} 条…")
         var imported = 0
         var skipped = 0
         val folderPaths = mutableSetOf<String>()
@@ -73,10 +73,10 @@ fun AppViewModel.importHtml(raw: String) {
             container.store.enqueueMeta(metaIds)
             MetadataWorker.enqueue(container.appContext)
         }
-        _status.value = when {
+        announce(when {
             imported == 0 -> "没有导入任何条目（$skipped 条已存在或无法识别）"
             else -> "导入 $imported 条，跳过 $skipped 条"
-        }
+        })
         reload()
         schedulePush()
     }

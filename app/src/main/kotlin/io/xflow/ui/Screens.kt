@@ -22,8 +22,10 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.FloatingToolbarExitDirection
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -97,8 +99,19 @@ fun XFlowRoot(vm: AppViewModel) {
 
     LaunchedEffect(status) {
         val message = status ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
+        val result = snackbarHostState.showSnackbar(
+            message = message.text,
+            actionLabel = message.actionLabel,
+            withDismissAction = message.actionLabel != null,
+            // 可撤销的提示给足时间（Material 的 Long ≈ 10s），别让手指还没伸到就消失
+            duration = if (message.actionLabel != null) {
+                SnackbarDuration.Long
+            } else {
+                SnackbarDuration.Short
+            },
+        )
         vm.clearStatus()
+        if (result == SnackbarResult.ActionPerformed) message.onAction?.invoke()
     }
 
     // 当前页签；详情页为 null（这些页面上不显示导航栏）

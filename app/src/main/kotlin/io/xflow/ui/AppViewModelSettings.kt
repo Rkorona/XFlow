@@ -26,7 +26,7 @@ fun AppViewModel.saveSettings(
         container.settings.device = device
         if (!token.isNullOrBlank()) container.settings.token = token
         refreshGithubOwner()
-        _status.value = "已保存配置"
+        announce("已保存配置")
         onSaved()
         syncNow()
     }
@@ -34,13 +34,13 @@ fun AppViewModel.saveSettings(
 
 fun AppViewModel.testConnection() {
     viewModelScope.launch {
-        _status.value = "测试中…"
-        _status.value = container.engine.testConnection() ?: "连通正常"
+        announce("测试中…")
+        announce(container.engine.testConnection() ?: "连通正常")
     }
 }
 
 fun AppViewModel.clearToken() {
     container.settings.token = null
     refreshGithubOwner()
-    _status.value = "已清除 PAT"
+    announce("已清除 PAT")
 }

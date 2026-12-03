@@ -15,6 +15,18 @@ import kotlinx.coroutines.launch
 
 // 视图模型的状态与筛选入口；具体命令按职责分在同包文件里。
 
+/**
+ * 一条 Snackbar 消息。带 [actionLabel] 时界面会多一个按钮（目前只有删除后的「撤销」）。
+ *
+ * 是 data class 所以会被 StateFlow 判等去重：同文案 + 同动作不会重复弹。
+ * 也正因如此，「撤销」的闭包必须捕获各自的快照（不同批次的 lambda 不相等）。
+ */
+data class UiStatus(
+    val text: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null,
+)
+
 class AppViewModel(internal val container: AppContainer) : ViewModel() {
 
     private val _items = MutableStateFlow<List<Item>>(emptyList())
@@ -46,7 +58,7 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     internal val _syncing = MutableStateFlow(false)
     val syncing = _syncing.asStateFlow()
 
-    internal val _status = MutableStateFlow<String?>(null)
+    internal val _status = MutableStateFlow<UiStatus?>(null)
     val status = _status.asStateFlow()
 
     val settings get() = container.settings
@@ -93,7 +105,12 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     }
 
     fun announce(message: String) {
-        _status.value = message
+        _status.value = UiStatus(message)
+    }
+
+    /** 带动作的提示（例如「已移入回收站 · 撤销」）。 */
+    fun announce(status: UiStatus) {
+        _status.value = status
     }
 
     fun refresh() {
