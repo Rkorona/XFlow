@@ -11,8 +11,12 @@
       收藏夹墓碑规则目前只在代码注释里，需要一份 `docs/spec/collections-v1.md`。
 - [ ] **全文检索**：现在 `LIKE` 只够万条以内，量大后上 FTS4（ADR 未决问题 4）。
 
-## 待验证
+## 待验证（代码完成 ≠ 验收过）
 
+- [ ] **真实 GitHub 同步跑通**：配 PAT 后走一遍 首次全量 → 增量 → 冲突（两台设备改同一条）
+      → 离线攒改动 → 回连；顺带确认 422 重试与限额没踩到。
+- [ ] **扩展装载验收**：Chrome 与 Firefox（桌面 / Android）各装一次、各收藏一条，
+      确认队列落盘、5 分钟重试、一批一个 commit。
 - [ ] Quetta 能否共用 Chrome 那份 MV3 manifest（ADR 未决问题 2）。
 - [ ] Firefox for Android 扩展与桌面是否同一份代码（ADR 未决问题 3）。
 - [ ] 首次同步在 >5k 条时的 zipball 耗时（ADR 代价一条）。
