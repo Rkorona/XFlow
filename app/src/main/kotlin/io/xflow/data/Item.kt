@@ -105,6 +105,27 @@ data class Item(
         updatedAt = now.toString(),
     )
 
+    /**
+     * 标签改名 / 合并 / 删除。
+     *
+     * [newName] 为 null 表示摘掉这个标签，否则替换成它；大小写不同视为同一个标签（去重时保留首次出现）。
+     * 没有命中返回 null，调用方据此跳过写库（不产生无意义的 dirty 与 commit）。
+     */
+    fun withTagReplaced(
+        oldName: String,
+        newName: String?,
+        now: Instant = Instant.now().truncatedTo(ChronoUnit.SECONDS),
+    ): Item? {
+        if (oldName !in tags) return null
+        val replaced = tags
+            .map { if (it == oldName) newName else it }
+            .filterNotNull()
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+        if (replaced == tags) return null
+        return copy(tags = replaced, updatedAt = now.toString())
+    }
+
     companion object {
         fun nowIso(): String = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()
 

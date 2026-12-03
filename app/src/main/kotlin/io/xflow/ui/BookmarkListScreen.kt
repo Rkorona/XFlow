@@ -30,7 +30,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -65,6 +67,8 @@ internal fun BookmarkListScreen(
     onOpenItem: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenCollections: () -> Unit,
+    onOpenTags: () -> Unit,
+    onOpenTrash: () -> Unit,
 ) {
     val allItems by vm.items.collectAsStateWithLifecycle()
     val collections by vm.collections.collectAsStateWithLifecycle()
@@ -72,6 +76,7 @@ internal fun BookmarkListScreen(
     val filter by vm.filter.collectAsStateWithLifecycle()
     val syncing by vm.syncing.collectAsStateWithLifecycle()
     val owner by vm.githubOwner.collectAsStateWithLifecycle()
+    val deletedCount by vm.deletedCount.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
     var tagDialog by remember { mutableStateOf(false) }
@@ -97,7 +102,16 @@ internal fun BookmarkListScreen(
     val itemRows = remember(displayedItems, today, zone) {
         displayedItems.map { item -> item to timeLabelOf(item, zone, today) }
     }
-    val gridRows = remember(itemRows) { itemRows.chunked(2) }
+    // 首页只渲染一页。几百条时把全部塞进 LazyColumn，虽然组合是懒的，但
+    // remember(itemRows) 的映射、grid 分组、animateItem 的 key 表都是全量的。
+    var visibleCount by remember { mutableStateOf(HOME_PAGE_SIZE) }
+    // 换筛选 / 换排序等于换了结果集，回到第一页
+    LaunchedEffect(filter.query, filter.collection, filter.tag, sortMode) {
+        visibleCount = HOME_PAGE_SIZE
+    }
+    val visibleRows = remember(itemRows, visibleCount) { itemRows.take(visibleCount) }
+    val visibleGridRows = remember(visibleRows) { visibleRows.chunked(2) }
+    val remaining = (itemRows.size - visibleRows.size).coerceAtLeast(0)
 
     // 列表↔网格切换：Compose 的懒加载容器只能补间「位置」，补不了条目「尺寸」——
     // 直接换布局的结果就是卡片瞬间变大/变小。所以这里先淡出列表主体、换布局、再淡入，
@@ -184,6 +198,22 @@ internal fun BookmarkListScreen(
                         vm.settings.isConfigured -> "已连接"
                         else -> "本地"
                     },
+                    onAll = {
+                        vm.setQuery("")
+                        vm.setCollection(null)
+                        vm.setTag(null)
+                    },
+                    onCollections = onOpenCollections,
+                    onSync = onOpenSettings,
+                )
+            }
+
+            item(key = "tools") {
+                DashboardToolsRow(
+                    tagCount = tags.size,
+                    trashCount = deletedCount,
+                    onTags = onOpenTags,
+                    onTrash = onOpenTrash,
                 )
             }
 
@@ -205,19 +235,6 @@ internal fun BookmarkListScreen(
                     },
                     onCollection = vm::setCollection,
                 )
-            }
-
-            if (tags.isNotEmpty()) {
-                item(key = "tag_heading") {
-                    DashboardSectionHeading(title = "标签", note = "按主题筛选")
-                }
-                item(key = "tag_strip") {
-                    DashboardTagStrip(
-                        tags = tags,
-                        selectedTag = filter.tag,
-                        onTag = vm::setTag,
-                    )
-                }
             }
 
             if (!filtering && recentItems.isNotEmpty()) {
@@ -268,7 +285,7 @@ internal fun BookmarkListScreen(
                 }
             } else if (layoutMode == HomeLayoutMode.LIST) {
                 items(
-                    items = itemRows,
+                    items = visibleRows,
                     key = { it.first.id },
                     contentType = { "bookmark" },
                 ) { (item, timeLabel) ->
@@ -290,7 +307,7 @@ internal fun BookmarkListScreen(
                 }
             } else {
                 items(
-                    items = gridRows,
+                    items = visibleGridRows,
                     key = { row -> "grid_${row.first().first.id}" },
                     contentType = { "bookmark_grid_row" },
                 ) { row ->
@@ -320,6 +337,15 @@ internal fun BookmarkListScreen(
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
+                }
+            }
+
+            if (remaining > 0) {
+                item(key = "load_more") {
+                    LoadMoreRow(
+                        remaining = remaining,
+                        onLoadMore = { visibleCount += HOME_PAGE_SIZE },
+                    )
                 }
             }
         }
@@ -433,4 +459,28 @@ private fun Modifier.layoutSwitchLayer(alpha: State<Float>): Modifier = graphics
     val scale = 0.94f + 0.06f * value
     scaleX = scale
     scaleY = scale
+}
+
+/** 首页每页渲染多少条。够填满 7~8 屏，同时把"几百条"挡在组合之外。 */
+private const val HOME_PAGE_SIZE = 100
+
+/**
+ * 列表底部：显式"加载更多"。
+ *
+ * 故意不做"滑到底自动加载"——那会让这一行永远只是一帧（组合即触发，
+ * 用户看不到「还有 N 条」），而且几百条时等于没有上限。保持一次点击一页，
+ * 用户随时知道自己看到哪儿了。
+ */
+@Composable
+private fun LoadMoreRow(remaining: Int, onLoadMore: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        TextButton(onClick = onLoadMore) {
+            Text("加载更多 · 还有 $remaining 条")
+        }
+    }
 }

@@ -50,6 +50,10 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     private val _deletedItems = MutableStateFlow<List<Item>>(emptyList())
     val deletedItems = _deletedItems.asStateFlow()
 
+    /** 回收站条数；首页那张「回收站」卡片显示用，不加载整行。 */
+    private val _deletedCount = MutableStateFlow(0)
+    val deletedCount = _deletedCount.asStateFlow()
+
     private var browseFolderId: String? = null
 
     private val _filter = MutableStateFlow(ListFilter())
@@ -161,6 +165,7 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
         _tags.value = tags
         _collections.value = collections
         _folders.value = container.store.folders()
+        _deletedCount.value = container.store.countDeleted()
         reloadBrowsed()
     }
 

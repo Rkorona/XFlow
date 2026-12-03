@@ -52,6 +52,7 @@ sealed interface Screen {
     data class FolderPage(val id: String) : Screen
     data class Detail(val id: String) : Screen
     data object Trash : Screen
+    data object Tags : Screen
     data object Settings : Screen
 }
 
@@ -60,7 +61,7 @@ private enum class ScreenMotion { TopLevel, Forward, Backward }
 
 private fun Screen.isTopLevelDestination(): Boolean = when (this) {
     Screen.BookmarkList, Screen.Collections, Screen.Settings -> true
-    is Screen.FolderPage, is Screen.Detail, Screen.Trash -> false
+    is Screen.FolderPage, is Screen.Detail, Screen.Trash, Screen.Tags -> false
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
@@ -84,6 +85,8 @@ fun XFlowRoot(vm: AppViewModel) {
     )
     /** 从详情页返回时回哪个页面（从首页或某个收藏夹页进来都可能）。 */
     var detailReturn by remember { mutableStateOf<Screen>(Screen.BookmarkList) }
+    /** 回收站可以从收藏夹页进，也可以从首页第二张卡片进，返回要回到来的地方。 */
+    var trashReturn by remember { mutableStateOf<Screen>(Screen.Collections) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val status by vm.status.collectAsStateWithLifecycle()
@@ -195,6 +198,12 @@ fun XFlowRoot(vm: AppViewModel) {
                                 selection.clear()
                                 navigateTo(Screen.Collections, ScreenMotion.TopLevel)
                             },
+                            onOpenTags = { navigateTo(Screen.Tags, ScreenMotion.Forward) },
+                            onOpenTrash = {
+                                selection.clear()
+                                trashReturn = Screen.BookmarkList
+                                navigateTo(Screen.Trash, ScreenMotion.Forward)
+                            },
                         )
 
                         Screen.Collections -> CollectionsScreen(
@@ -203,12 +212,15 @@ fun XFlowRoot(vm: AppViewModel) {
                                 selection.clear()
                                 navigateTo(Screen.FolderPage(id), ScreenMotion.Forward)
                             },
-                            onOpenTrash = { navigateTo(Screen.Trash, ScreenMotion.Forward) },
+                            onOpenTrash = {
+                                trashReturn = Screen.Collections
+                                navigateTo(Screen.Trash, ScreenMotion.Forward)
+                            },
                         )
 
                         Screen.Trash -> TrashScreen(
                             vm = vm,
-                            onBack = { navigateTo(Screen.Collections, ScreenMotion.Backward) },
+                            onBack = { navigateTo(trashReturn, ScreenMotion.Backward) },
                             onOpenItem = { id ->
                                 detailReturn = Screen.Trash
                                 navigateTo(Screen.Detail(id), ScreenMotion.Forward)
@@ -231,6 +243,15 @@ fun XFlowRoot(vm: AppViewModel) {
                             onOpenItem = { id ->
                                 detailReturn = current
                                 navigateTo(Screen.Detail(id), ScreenMotion.Forward)
+                            },
+                        )
+
+                        Screen.Tags -> TagsScreen(
+                            vm = vm,
+                            onBack = { navigateTo(Screen.BookmarkList, ScreenMotion.Backward) },
+                            onPick = { name ->
+                                vm.setTag(name)
+                                navigateTo(Screen.BookmarkList, ScreenMotion.Backward)
                             },
                         )
 

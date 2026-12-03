@@ -43,10 +43,12 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -305,6 +307,9 @@ internal fun DashboardStats(
     bookmarkCount: Int,
     folderCount: Int,
     syncLabel: String,
+    onAll: () -> Unit,
+    onCollections: () -> Unit,
+    onSync: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -315,22 +320,55 @@ internal fun DashboardStats(
         color = colors.surfaceContainerLow,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StatCell(value = bookmarkCount.toString(), label = "全部收藏", modifier = Modifier.weight(1f))
-            Box(Modifier.width(1.dp).height(30.dp).background(colors.outlineVariant.copy(alpha = 0.55f)))
-            StatCell(value = folderCount.toString().padStart(2, '0'), label = "个收藏夹", modifier = Modifier.weight(1f))
-            Box(Modifier.width(1.dp).height(30.dp).background(colors.outlineVariant.copy(alpha = 0.55f)))
-            StatCell(value = syncLabel, label = "云端同步", modifier = Modifier.weight(1f))
+            // 三格都能点：清筛选 / 去收藏夹 / 去设置 —— 让概览卡从"装饰"变成入口
+            StatCell(
+                value = bookmarkCount.toString(),
+                label = "全部收藏",
+                onClick = onAll,
+                onClickLabel = "清空筛选，显示全部收藏",
+                modifier = Modifier.weight(1f),
+            )
+            StatDivider(colors.outlineVariant.copy(alpha = 0.55f))
+            StatCell(
+                value = folderCount.toString().padStart(2, '0'),
+                label = "个收藏夹",
+                onClick = onCollections,
+                onClickLabel = "打开收藏夹",
+                modifier = Modifier.weight(1f),
+            )
+            StatDivider(colors.outlineVariant.copy(alpha = 0.55f))
+            StatCell(
+                value = syncLabel,
+                label = "云端同步",
+                onClick = onSync,
+                onClickLabel = "打开同步设置",
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
 
 @Composable
-private fun StatCell(value: String, label: String, modifier: Modifier = Modifier) {
+private fun StatDivider(color: Color) {
+    Box(Modifier.width(1.dp).height(30.dp).background(color))
+}
+
+@Composable
+private fun StatCell(
+    value: String,
+    label: String,
+    onClick: () -> Unit,
+    onClickLabel: String,
+    modifier: Modifier = Modifier,
+) {
     Column(
-        modifier = modifier.padding(horizontal = 11.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClickLabel = onClickLabel, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.Start,
     ) {
         Text(
@@ -346,6 +384,99 @@ private fun StatCell(value: String, label: String, modifier: Modifier = Modifier
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/**
+ * 首页「工具」两张卡：标签页与回收站。
+ *
+ * 放在统计卡下面、快速访问上面 —— 概览 → 工具 → 导航（收藏夹）→ 内容（最近收录 / 列表）。
+ * 高度约 88dp，正好抵掉原来那条标签条，首页不会变长。
+ */
+@Composable
+internal fun DashboardToolsRow(
+    tagCount: Int,
+    trashCount: Int,
+    onTags: () -> Unit,
+    onTrash: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ToolCard(
+            icon = Icons.Default.Label,
+            title = "标签",
+            count = tagCount,
+            supporting = if (tagCount == 0) "在详情里添加" else "按主题整理",
+            onClick = onTags,
+            modifier = Modifier.weight(1f),
+        )
+        ToolCard(
+            icon = Icons.Outlined.DeleteOutline,
+            title = "回收站",
+            count = trashCount,
+            supporting = if (trashCount == 0) "空的" else "可恢复误删",
+            onClick = onTrash,
+            accent = trashCount > 0,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun ToolCard(
+    icon: ImageVector,
+    title: String,
+    count: Int,
+    supporting: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (accent) colors.error else colors.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (accent) colors.error else colors.onSurface,
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Text(
+                text = supporting,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

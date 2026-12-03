@@ -37,7 +37,8 @@ enum class Destination(
         fun of(screen: Screen): Destination? = when (screen) {
             Screen.BookmarkList -> Bookmarks
             Screen.Collections, is Screen.FolderPage -> Collections
-            Screen.Trash -> null
+            // 回收站 / 标签是二级页：导航栏在那里隐藏，靠左上角返回
+            Screen.Trash, Screen.Tags -> null
             Screen.Settings -> Settings
             is Screen.Detail -> null
         }

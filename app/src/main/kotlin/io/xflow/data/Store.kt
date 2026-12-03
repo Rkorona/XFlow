@@ -490,6 +490,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
      *
      * `dirty = 0` 很关键 —— 刚删还没推上去的墓碑不能清，否则下次推送会把它又建出来。
      */
+    /** 回收站条数；首页「回收站」卡片用，不需要把墓碑整行读出来。 */
+    suspend fun countDeleted(): Int = read { db ->
+        db.rawQuery("SELECT COUNT(*) FROM items WHERE deleted = 1", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
     suspend fun deletedOlderThan(cutoffIso: String, limit: Int = 2000): List<Item> = read { db ->
         db.rawQuery(
             "SELECT * FROM items WHERE deleted = 1 AND dirty = 0 AND updated_at < ? " +

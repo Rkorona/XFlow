@@ -132,6 +132,41 @@ class ItemTest {
         assertEquals(sample().id, json.getString("id"))
     }
 
+    // ---------------------------------------------------------------- 标签批量操作
+
+    @Test
+    fun `rename replaces the tag and bumps updated_at`() {
+        val item = sample()
+        // 时间戳是秒精度，所以显式给一个更晚的时刻，别依赖"测试跑在同一秒里"
+        val later = java.time.Instant.parse("2099-01-01T00:00:00Z")
+        val renamed = item.withTagReplaced("rust", "Rust", now = later)!!
+
+        assertEquals(listOf("Rust", "async"), renamed.tags)
+        assertEquals("2099-01-01T00:00:00Z", renamed.updatedAt)
+        assertEquals("其它字段原样保留", item.id, renamed.id)
+    }
+
+    @Test
+    fun `rename onto an existing tag merges without duplicates`() {
+        val item = sample().copy(tags = listOf("js", "JS", "rust"))
+        val merged = item.withTagReplaced("js", "JS")!!
+
+        assertEquals(listOf("JS", "rust"), merged.tags)
+    }
+
+    @Test
+    fun `deleting a tag only removes that tag`() {
+        val deleted = sample().withTagReplaced("rust", null)!!
+
+        assertEquals(listOf("async"), deleted.tags)
+    }
+
+    @Test
+    fun `no-op tag operations return null so callers skip the write`() {
+        assertNull("没有这个标签", sample().withTagReplaced("kotlin", "Kotlin"))
+        assertNull("同名替换不算变化", sample().withTagReplaced("rust", "rust"))
+    }
+
     private companion object {
         const val SYNC_SCHEMA = 1
     }
