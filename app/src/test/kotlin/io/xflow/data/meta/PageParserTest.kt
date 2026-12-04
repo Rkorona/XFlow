@@ -183,4 +183,41 @@ class PageParserTest {
         assertEquals("& unknownentity; ok", PageParser.decodeEntities("&amp; unknownentity; ok"))
         assertEquals("&bogus;", PageParser.decodeEntities("&bogus;"))
     }
+
+    @Test
+    fun `过长的摘要切在最后一个句末而不是硬切`() {
+        val sentence = "这是一句话，用来把摘要撑到上限。"
+        val text = sentence.repeat(80)   // 远超 600
+        val clipped = clipExcerpt(text)
+        assertTrue("长度不能超过上限", clipped.length <= EXCERPT_MAX)
+        assertTrue("要以省略号收尾", clipped.endsWith("…"))
+        assertTrue(
+            "必须停在完整句子后：${clipped.takeLast(12)}",
+            clipped.removeSuffix("…").endsWith("撑到上限。"),
+        )
+    }
+
+    @Test
+    fun `没有句号时退回空格`() {
+        val text = ("word ".repeat(200)).trim()
+        val clipped = clipExcerpt(text)
+        assertTrue(clipped.length <= EXCERPT_MAX)
+        assertTrue(clipped.endsWith("…"))
+        assertTrue("不能把单词切一半", !clipped.removeSuffix("…").endsWith("wor"))
+    }
+
+    @Test
+    fun `没有任何断点的超长串硬切`() {
+        val clipped = clipExcerpt("x".repeat(2000))
+        assertEquals(EXCERPT_MAX, clipped.length)
+        assertTrue(clipped.endsWith("…"))
+    }
+
+    @Test
+    fun `短文本和小数点不动`() {
+        assertEquals("短摘要。", clipExcerpt("短摘要。"))
+        // 句号后面紧跟数字不算句尾，否则 3.5 会被切开
+        val decimal = "版本 " + "3.5 ".repeat(200)
+        assertTrue(clipExcerpt(decimal).length <= EXCERPT_MAX)
+    }
 }

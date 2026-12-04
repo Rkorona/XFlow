@@ -3,6 +3,39 @@ import { ID_ALGO, canonicalize, itemId } from './canonicalize.js';
 /** ADR 0002 / D2：采集载荷 schema 版本。 */
 export const SCHEMA = 1;
 
+/** 摘要上限（字符）。与 Android 的 `EXCERPT_MAX` 保持一致。 */
+export const EXCERPT_MAX = 600;
+
+/**
+ * 摘要截断：超过 max 时优先切在**最后一个句末/换行**处，再退回空格，最后硬切。
+ *
+ * 直接 `slice(0, max)` 会把一句话切在中间，看上去像抓坏了一半。
+ * 规则必须与 Android 的 `clipExcerpt` 逐字一致（两端同一套条目结构）。
+ */
+export function clipExcerpt(text, max = EXCERPT_MAX) {
+  if (text.length <= max) return text;
+  // 留 1 个字符给省略号，结果长度仍然 ≤ max
+  const head = text.slice(0, max - 1);
+  const min = Math.floor((max * 6) / 10);
+  let cut = -1;
+  for (let i = head.length - 1; i >= min; i -= 1) {
+    const c = head[i];
+    const isTerminator = '。！？!?…'.includes(c) || c === '\n' ||
+      // 英文句号只有当它是句尾才算，否则 "3.5" 这种数字会被切掉
+      (c === '.' && (i + 1 >= head.length || /\s/.test(head[i + 1])));
+    if (isTerminator) {
+      cut = i;
+      break;
+    }
+  }
+  if (cut < 0) {
+    const space = Math.max(head.lastIndexOf(' '), head.lastIndexOf('\u3000'));
+    if (space >= min) cut = space;
+  }
+  const body = cut >= 0 ? head.slice(0, cut + 1) : head;
+  return `${body.trimEnd()}…`;
+}
+
 /** 与 Kotlin 的 `Instant.now().truncatedTo(SECONDS).toString()` 对齐。 */
 export function nowIso() {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -49,6 +82,7 @@ export async function buildItem({
   const ts = nowIso();
   const extraOut = { ...extra };
   if (siteName) extraOut.site_name = siteName;
+  const excerptText = clean(excerpt);
 
   return {
     schema: SCHEMA,
@@ -57,7 +91,7 @@ export async function buildItem({
     url: String(url).trim(),
     canonical_url: canonical,
     title: clean(title),
-    excerpt: clean(excerpt)?.slice(0, 600) ?? null,
+    excerpt: excerptText ? clipExcerpt(excerptText) : null,
     cover: clean(cover),
     favicon: clean(favicon),
     tags: uniqueList(tags),

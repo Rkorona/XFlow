@@ -2,6 +2,40 @@ package io.xflow.data.meta
 
 import java.net.URI
 
+/** 摘要上限（字符）。与扩展端 `item.js` 的 `EXCERPT_MAX` 保持一致。 */
+internal const val EXCERPT_MAX = 600
+
+/**
+ * 摘要截断：超过 [max] 时优先切在**最后一个句末/换行**处，再退回空格，最后硬切。
+ *
+ * 直接 `take(max)` 会把一句话切在中间（推文、小说简介尤其明显），
+ * 看上去像抓坏了一半。规则必须与扩展端 `clipExcerpt` 逐字一致（两端同一套条目结构）。
+ */
+internal fun clipExcerpt(text: String, max: Int = EXCERPT_MAX): String {
+    if (text.length <= max) return text
+    // 留 1 个字符给省略号，结果长度仍然 ≤ max
+    val head = text.substring(0, max - 1)
+    val min = max * 6 / 10
+    var cut = -1
+    for (i in head.indices.reversed()) {
+        if (i < min) break
+        val c = head[i]
+        val isTerminator = c in "。！？!?…" || c == '\n' ||
+            // 英文句号只有当它是句尾才算，否则 "3.5" 这种数字会被切掉
+            (c == '.' && (i + 1 >= head.length || head[i + 1].isWhitespace()))
+        if (isTerminator) {
+            cut = i
+            break
+        }
+    }
+    if (cut < 0) {
+        val space = maxOf(head.lastIndexOf(' '), head.lastIndexOf('　'))
+        if (space >= min) cut = space
+    }
+    val body = if (cut >= 0) head.substring(0, cut + 1) else head
+    return body.trimEnd() + "…"
+}
+
 /**
  * 只解析 `<head>` 里跟元数据有关的标签，**不做完整 HTML 解析**。
  *
@@ -17,7 +51,6 @@ object PageParser {
     /** 只扫前面这一段，防止有人把整张 50MB 的 base64 图片塞在 head 后面。 */
     private const val MAX_SCAN = 200_000
     private const val TITLE_MAX = 300
-    private const val DESC_MAX = 600
 
     private val TITLE_TAG = Regex(
         "<title[^>]*>(.*?)</title>",
@@ -83,7 +116,7 @@ object PageParser {
 
         // <title> 常常长成 "文章标题 - 站点名"，只在没有 og/twitter 时才用
         val description = (ogDesc ?: twDesc ?: plainDesc)
-            ?.take(DESC_MAX)
+            ?.let(::clipExcerpt)
             ?.takeIf { it.isNotEmpty() }
 
         // 优先级：OpenGraph > Twitter Card > <link rel="image_src"> > itemprop/thumbnail。

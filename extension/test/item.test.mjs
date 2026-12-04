@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildItem, mergeItem, nowIso, stableStringify } from '../src/item.js';
+import { EXCERPT_MAX, buildItem, clipExcerpt, mergeItem, nowIso, stableStringify } from '../src/item.js';
 import { idOf } from '../src/canonicalize.js';
 
 const URL = 'https://blog.example.com/post?utm_source=x#top';
@@ -43,6 +43,25 @@ test('buildItem normalises blank fields to null', async () => {
 test('buildItem truncates long excerpts', async () => {
   const item = await sample({ excerpt: 'x'.repeat(2000) });
   assert.equal(item.excerpt.length, 600);
+  assert.ok(item.excerpt.endsWith('…'));
+});
+
+test('clipExcerpt 切在最后一个句末，而不是句中', async () => {
+  const sentence = '这是一句话，用来把摘要撑到上限。';
+  const clipped = clipExcerpt(sentence.repeat(80));
+  assert.ok(clipped.length <= EXCERPT_MAX);
+  assert.ok(clipped.endsWith('撑到上限。…'), clipped.slice(-12));
+});
+
+test('clipExcerpt 没有句号时退回空格', async () => {
+  const clipped = clipExcerpt('word '.repeat(200).trim());
+  assert.ok(clipped.length <= EXCERPT_MAX);
+  assert.ok(clipped.endsWith('…'));
+  assert.ok(!clipped.slice(0, -1).endsWith('wor'));
+});
+
+test('clipExcerpt 短文本原样返回', async () => {
+  assert.equal(clipExcerpt('短摘要。'), '短摘要。');
 });
 
 test('mergeItem fills empty fields but never overwrites', async () => {
