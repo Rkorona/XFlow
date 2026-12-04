@@ -3,24 +3,31 @@ package io.xflow.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumFlexibleTopAppBar
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,9 +37,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,26 +51,41 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-// 设置页。
-
-// ---------------------------------------------------------------- 设置
-
 /**
- * 设置页标题栏上的同步转圈。单独一个 composable 是为了只订阅 syncing，
- * 而不是让整个设置页跟着同步状态重组。
+ * 同步中状态胶囊：单独订阅 syncing，避免整个设置页随同步状态重组。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SyncSpinner(isSyncing: () -> Boolean) {
+private fun SyncStatusBadge(isSyncing: () -> Boolean) {
     if (!isSyncing()) return
-    LoadingIndicator(
-        modifier = Modifier
-            .padding(end = 12.dp)
-            .size(28.dp),
-    )
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = colors.secondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            LoadingIndicator(
+                modifier = Modifier.size(16.dp),
+                color = colors.onSecondaryContainer,
+            )
+            Text(
+                text = "同步中",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSecondaryContainer,
+            )
+        }
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+/**
+ * M3E 同步与设置页：
+ * Expressive 顶部栏 + 同步状态中枢卡 + GitHub 仓库配置 + 导入导出与维护分段列表。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SettingsScreen(
     vm: AppViewModel,
@@ -70,7 +93,6 @@ internal fun SettingsScreen(
     onOpenDuplicates: () -> Unit,
 ) {
     val settings = vm.settings
-    /** 包成 lambda 而不直接读：让订阅（以及“已保存？”的重算）落在真正消费它的 composable 里 */
     val isSyncing: () -> Boolean = remember(vm) { { vm.syncing.value } }
     val isTokenSaved: () -> Boolean = remember(settings) { { settings.hasToken } }
     val pending by vm.pendingChanges.collectAsStateWithLifecycle()
@@ -84,8 +106,6 @@ internal fun SettingsScreen(
         else -> "分支 ${settings.branch.ifBlank { "main" }} · 已就绪"
     }
 
-    // 表单值统一放在一个稳定对象里（每个字段一个 MutableState）：
-    // 旧写法是 5 个 `var xxx by remember`，每敲一个字符整页重组。
     val draft = remember {
         SettingsDraft(
             owner = settings.owner,
@@ -95,16 +115,14 @@ internal fun SettingsScreen(
         )
     }
     var purgeable by remember { mutableStateOf(Purgeable()) }
-    var confirmPurge by remember { mutableStateOf<Int?>(null) } // 待确认的天数：30 或 0
+    var confirmPurge by remember { mutableStateOf<Int?>(null) }
     var confirmRebuild by remember { mutableStateOf(false) }
     var showRepoSpec by rememberSaveable { mutableStateOf(false) }
-    // settings.hasToken 不是快照状态；存/清 PAT 后自增一下，让「已保存」标签能刷新
     var tokenEpoch by remember { mutableIntStateOf(0) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // SAF：导出到用户选的位置 / 从用户选的 HTML 导入
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/html"),
     ) { uri ->
@@ -185,118 +203,134 @@ internal fun SettingsScreen(
 
     BackHandler(onBack = onBack)
 
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            MediumFlexibleTopAppBar(
-                title = { Text("同步与设置") },
-                subtitle = {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.surface),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 136.dp),
+        ) {
+            // 1. M3E Expressive 顶部栏
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FilledTonalIconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回首页")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "同步与设置",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
                     Text(
                         text = when {
                             latestSync != null && !latestSync.ok ->
                                 "上次同步失败 · ${relativeTime(latestSync.at)}"
                             lastSuccess != null -> "上次同步 · ${relativeTime(lastSuccess)}"
-                            else -> "配置私有 GitHub 仓库实现跨设备书签同步"
+                            else -> "私有 GitHub 仓库 · 跨设备端到端同步"
                         },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                },
-                actions = {
-                    SyncSpinner(isSyncing)
-                },
-                scrollBehavior = scrollBehavior,
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
-            // 分类之间 28dp、分类内部 10dp：一眼能看出「哪几项是一组的」
-            verticalArrangement = Arrangement.spacedBy(28.dp),
-        ) {
-            // ---------------------------------------------------------------- 同步
-            SettingsCategory(
-                title = "同步",
-                description = "收藏写进私有 GitHub 仓库，手机与各浏览器扩展共用同一份数据",
-            ) {
-                SyncStatusCard(
-                draft = draft,
-                statusLine = statusLine,
-                lastError = latestSync?.takeIf { !it.ok }?.message,
-                isTokenSaved = isTokenSaved,
-                isSyncing = isSyncing,
-                onSaveAndSync = {
-                    vm.saveSettings(
-                        owner = draft.owner.value.trim(),
-                        repo = draft.repo.value.trim(),
-                        branch = draft.branch.value.trim(),
-                        token = draft.token.value.takeIf { it.isNotBlank() },
-                        device = draft.device.value.trim(),
-                    ) {
-                        // 落盘成功后再清空 + 刷新「已保存」标签（PAT 加密在 IO 协程里做）
-                        draft.token.value = ""
-                        tokenEpoch++
-                    }
-                },
-                    onTestConnection = vm::testConnection,
-                    onSyncNow = { vm.syncNow() },
-                )
+                }
+                SyncStatusBadge(isSyncing)
             }
 
-            // ---------------------------------------------------------- GitHub 仓库
-            SettingsCategory(
-                title = "GitHub 仓库",
-                description = "连接信息与令牌，第一次配置时填一次；换仓库或换令牌才需要再动",
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                GithubConfigSection(
-                    draft = draft,
-                    isTokenSaved = isTokenSaved,
-                    tokenEpoch = tokenEpoch,
-                )
-                GithubAdvancedList(
-                    expanded = showRepoSpec,
-                    onToggle = { showRepoSpec = !showRepoSpec },
-                    onClearToken = {
-                        vm.clearToken()
-                        draft.token.value = ""
-                        tokenEpoch++
-                    },
-                )
-            }
+                // 2. 同步状态中枢
+                SettingsCategory(
+                    title = "同步状态",
+                    description = "收藏写进私有 GitHub 仓库，手机与浏览器扩展共用同一份数据",
+                ) {
+                    SyncStatusCard(
+                        draft = draft,
+                        statusLine = statusLine,
+                        lastError = latestSync?.takeIf { !it.ok }?.message,
+                        isTokenSaved = isTokenSaved,
+                        isSyncing = isSyncing,
+                        onSaveAndSync = {
+                            vm.saveSettings(
+                                owner = draft.owner.value.trim(),
+                                repo = draft.repo.value.trim(),
+                                branch = draft.branch.value.trim(),
+                                token = draft.token.value.takeIf { it.isNotBlank() },
+                                device = draft.device.value.trim(),
+                            ) {
+                                draft.token.value = ""
+                                tokenEpoch++
+                            }
+                        },
+                        onTestConnection = vm::testConnection,
+                        onSyncNow = { vm.syncNow() },
+                    )
+                }
 
-            // ------------------------------------------------------------ 数据与维护
-            SettingsCategory(
-                title = "数据与维护",
-                description = "导入导出、补全元数据、从仓库重建缓存、清理回收站里的墓碑",
-            ) {
-                ImportExportCard(
-                    onExport = {
-                        val date = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
-                        exportLauncher.launch("xflow-bookmarks-$date.html")
-                    },
-                    onImport = importLauncher::launch,
-                    onExportJson = {
-                        val date = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
-                        exportJsonLauncher.launch("xflow-backup-$date.json")
-                    },
-                    onImportJson = importJsonLauncher::launch,
-                )
-                MaintenanceSection(
-                    purgeable = purgeable,
-                    onFillMissingMeta = vm::fillMissingMetadata,
-                    onFindDuplicates = onOpenDuplicates,
-                    onCheckLinks = vm::checkLinks,
-                    onRebuild = { confirmRebuild = true },
-                    onPurgeAged = { confirmPurge = SyncEngine.DEFAULT_PURGE_DAYS },
-                    onPurgeAll = { confirmPurge = 0 },
-                )
+                // 3. GitHub 仓库配置
+                SettingsCategory(
+                    title = "GitHub 仓库",
+                    description = "连接信息与令牌，首次配置或更换仓库时修改",
+                ) {
+                    GithubConfigSection(
+                        draft = draft,
+                        isTokenSaved = isTokenSaved,
+                        tokenEpoch = tokenEpoch,
+                    )
+                    GithubAdvancedList(
+                        expanded = showRepoSpec,
+                        onToggle = { showRepoSpec = !showRepoSpec },
+                        onClearToken = {
+                            vm.clearToken()
+                            draft.token.value = ""
+                            tokenEpoch++
+                        },
+                    )
+                }
+
+                // 4. 数据备份与维护
+                SettingsCategory(
+                    title = "数据与维护",
+                    description = "导入导出、补全元数据、查重、重建缓存与清理墓碑",
+                ) {
+                    ImportExportCard(
+                        onExport = {
+                            val date = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+                            exportLauncher.launch("xflow-bookmarks-$date.html")
+                        },
+                        onImport = importLauncher::launch,
+                        onExportJson = {
+                            val date = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+                            exportJsonLauncher.launch("xflow-backup-$date.json")
+                        },
+                        onImportJson = importJsonLauncher::launch,
+                    )
+                    MaintenanceSection(
+                        purgeable = purgeable,
+                        onFillMissingMeta = vm::fillMissingMetadata,
+                        onFindDuplicates = onOpenDuplicates,
+                        onCheckLinks = vm::checkLinks,
+                        onRebuild = { confirmRebuild = true },
+                        onPurgeAged = { confirmPurge = SyncEngine.DEFAULT_PURGE_DAYS },
+                        onPurgeAll = { confirmPurge = 0 },
+                    )
+                }
             }
         }
     }
