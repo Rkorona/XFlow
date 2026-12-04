@@ -7,8 +7,8 @@
 
 - [ ] **正文归档**（抓 readability 全文 / 截图，存 R2 + Worker）：ADR D9 把它划出了
       Git 仓库，需要独立的存储，是 v2 的最大一块。
-- [ ] **收藏夹规范成文**：`Folder` 的 path 派生 id、`collections.json` 注册表格式、
-      收藏夹墓碑规则目前只在代码注释里，需要一份 `docs/spec/collections-v1.md`。
+- [x] **收藏夹规范成文**（2026-12-04）：`Folder` 的 path 派生 id、`collections.json` 注册表格式、
+      收藏夹墓碑规则已整理至 `docs/spec/collections-v1.md`。
 - [ ] **全文检索**：现在 `LIKE` 只够万条以内（2026-12-03 调研：FTS4 的中文分词不可用，
       trigram 需要 FTS5 + SQLite 3.34，即 API 31+，比 minSdk 29 高一档；量大后要么抬 minSdk
       上 FTS5 trigram，要么保持 LIKE，见 `Store.kt` 检索注释）。

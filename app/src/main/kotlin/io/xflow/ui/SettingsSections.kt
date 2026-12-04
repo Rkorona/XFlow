@@ -221,9 +221,9 @@ internal fun MaintenanceSection(
                 )
             },
             supportingContent = {
-                Text("最多检查 30 条；结果只存本机，不会写进仓库")
+                Text("集中查看失效/被拦截链接，支持全量巡检；结果只存本机")
             },
-            content = { Text("检查失效链接") },
+            content = { Text("链接巡检与失效管理") },
         )
 
         SegmentedListItem(

@@ -1044,7 +1044,7 @@ internal fun DashboardListHeading(
 /** M3E 连接式布局分段开关：使用 ButtonGroupDefaults 连接圆角与按压变形。 */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun LayoutModeSwitch(
+internal fun LayoutModeSwitch(
     layoutMode: HomeLayoutMode,
     onChange: (HomeLayoutMode) -> Unit,
 ) {

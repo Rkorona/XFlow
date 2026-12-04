@@ -78,14 +78,19 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
 
     internal val _linkChecking = MutableStateFlow(false)
     val linkChecking = _linkChecking.asStateFlow()
+    internal val _linkCheckProgress = MutableStateFlow<LinkCheckProgress?>(null)
+    internal val linkCheckProgress = _linkCheckProgress.asStateFlow()
+    internal var linkCheckJob: kotlinx.coroutines.Job? = null
 
     private var browseFolderId: String? = null
 
-    /** 收藏夹内页的本地搜索/排序。放 ViewModel 才能从详情页返回时不丢（AnimatedContent 会重建页面）。 */
+    /** 收藏夹内页的本地搜索/排序/布局。放 ViewModel 才能从详情页返回时不丢（AnimatedContent 会重建页面）。 */
     private val _folderQuery = MutableStateFlow("")
     val folderQuery = _folderQuery.asStateFlow()
     private val _folderSort = MutableStateFlow(HomeSortMode.NEWEST)
     internal val folderSort = _folderSort.asStateFlow()
+    private val _folderLayoutMode = MutableStateFlow(HomeLayoutMode.LIST)
+    internal val folderLayoutMode = _folderLayoutMode.asStateFlow()
 
     /** 未筛选的总条数：搜索时概览/快速访问仍显示真实总量。 */
     private val _totalCount = MutableStateFlow(0)
@@ -278,6 +283,10 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
 
     internal fun setFolderSort(mode: HomeSortMode) {
         _folderSort.value = mode
+    }
+
+    internal fun setFolderLayoutMode(mode: HomeLayoutMode) {
+        _folderLayoutMode.value = mode
     }
 
     /** 父收藏夹 id；父级不存在（如刚被另一台设备删掉）时返回 null。 */

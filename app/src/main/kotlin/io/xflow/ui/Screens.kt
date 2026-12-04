@@ -54,6 +54,7 @@ sealed interface Screen {
     data object Trash : Screen
     data object Tags : Screen
     data object Duplicates : Screen
+    data object BrokenLinks : Screen
     data object Settings : Screen
 }
 
@@ -62,7 +63,7 @@ private enum class ScreenMotion { TopLevel, Forward, Backward }
 
 private fun Screen.isTopLevelDestination(): Boolean = when (this) {
     Screen.BookmarkList, Screen.Collections, Screen.Settings -> true
-    is Screen.FolderPage, is Screen.Detail, Screen.Trash, Screen.Tags, Screen.Duplicates -> false
+    is Screen.FolderPage, is Screen.Detail, Screen.Trash, Screen.Tags, Screen.Duplicates, Screen.BrokenLinks -> false
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
@@ -257,6 +258,15 @@ fun XFlowRoot(vm: AppViewModel) {
                             onBack = { navigateTo(Screen.Settings, ScreenMotion.Backward) },
                         )
 
+                        Screen.BrokenLinks -> BrokenLinksScreen(
+                            vm = vm,
+                            onBack = { navigateTo(Screen.Settings, ScreenMotion.Backward) },
+                            onOpenItem = { id ->
+                                detailReturn = Screen.BrokenLinks
+                                navigateTo(Screen.Detail(id), ScreenMotion.Forward)
+                            },
+                        )
+
                         Screen.Tags -> TagsScreen(
                             vm = vm,
                             onBack = { navigateTo(Screen.BookmarkList, ScreenMotion.Backward) },
@@ -277,6 +287,9 @@ fun XFlowRoot(vm: AppViewModel) {
                             onBack = { navigateTo(Screen.BookmarkList, ScreenMotion.TopLevel) },
                             onOpenDuplicates = {
                                 navigateTo(Screen.Duplicates, ScreenMotion.Forward)
+                            },
+                            onOpenBrokenLinks = {
+                                navigateTo(Screen.BrokenLinks, ScreenMotion.Forward)
                             },
                         )
                     }

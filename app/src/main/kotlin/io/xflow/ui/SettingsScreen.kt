@@ -91,6 +91,7 @@ internal fun SettingsScreen(
     vm: AppViewModel,
     onBack: () -> Unit,
     onOpenDuplicates: () -> Unit,
+    onOpenBrokenLinks: () -> Unit,
 ) {
     val settings = vm.settings
     val isSyncing: () -> Boolean = remember(vm) { { vm.syncing.value } }
@@ -325,7 +326,7 @@ internal fun SettingsScreen(
                         purgeable = purgeable,
                         onFillMissingMeta = vm::fillMissingMetadata,
                         onFindDuplicates = onOpenDuplicates,
-                        onCheckLinks = vm::checkLinks,
+                        onCheckLinks = onOpenBrokenLinks,
                         onRebuild = { confirmRebuild = true },
                         onPurgeAged = { confirmPurge = SyncEngine.DEFAULT_PURGE_DAYS },
                         onPurgeAll = { confirmPurge = 0 },

@@ -2,6 +2,7 @@ package io.xflow.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,9 +12,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,21 +65,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.xflow.data.Folder
 import io.xflow.data.Item
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -111,6 +119,8 @@ internal fun CollectionScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     val query by vm.folderQuery.collectAsStateWithLifecycle()
     val sortMode by vm.folderSort.collectAsStateWithLifecycle()
+    val layoutMode by vm.folderLayoutMode.collectAsStateWithLifecycle()
+    val gridSelection = remember { SelectionState() }
     var confirmDelete by remember { mutableStateOf(false) }
     var folderSelectionMode by remember { mutableStateOf(false) }
     var selectedChildFolderIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -159,6 +169,22 @@ internal fun CollectionScreen(
     }
     val rows = remember(sortedItems, today, zone) {
         sortedItems.map { it to timeLabelOf(it, zone, today) }
+    }
+    val gridRows = remember(rows) { rows.chunked(2) }
+    val bodyAlpha = remember { Animatable(1f) }
+    val bodyAlphaState = bodyAlpha.asState()
+    val layoutScope = rememberCoroutineScope()
+    val switchJob = remember { mutableStateOf<Job?>(null) }
+    var requestedLayoutMode by remember { mutableStateOf(layoutMode) }
+    fun switchLayoutMode(mode: HomeLayoutMode) {
+        if (mode == requestedLayoutMode) return
+        requestedLayoutMode = mode
+        switchJob.value?.cancel()
+        switchJob.value = layoutScope.launch {
+            bodyAlpha.animateTo(0f, motion.fadeFast())
+            vm.setFolderLayoutMode(mode)
+            bodyAlpha.animateTo(1f, motion.fade())
+        }
     }
 
     BackHandler {
@@ -305,30 +331,101 @@ internal fun CollectionScreen(
 
                     if (rows.isNotEmpty()) {
                         item(key = "folder_bookmarks_heading") {
-                            CollectionSectionHeader(
-                                title = "书签",
-                                badge = if (query.isBlank()) "${items.size} 条" else "${filteredItems.size}/${items.size} 条",
-                            )
-                        }
-                        itemsIndexed(rows, key = { _, row -> row.first.id }) { index, row ->
-                            val (item, timeLabel) = row
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .padding(horizontal = 16.dp, vertical = 3.dp)
-                                    .animateItem(
-                                        fadeInSpec = itemEnter,
-                                        placementSpec = itemPlacement,
-                                        fadeOutSpec = itemExit,
-                                    ),
+                                    .fillMaxWidth()
+                                    .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                BookmarkSegmentedRow(
-                                    item = item,
-                                    index = children.size + index,
-                                    totalCount = rowTotal,
-                                    timeLabel = timeLabel,
-                                    onSelect = onSelect,
-                                    highlight = query.takeIf { it.isNotBlank() },
+                                Text(
+                                    text = "书签",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
                                 )
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.surfaceContainerHigh,
+                                ) {
+                                    Text(
+                                        text = if (query.isBlank()) "${items.size}" else "${filteredItems.size}/${items.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
+                                LayoutModeSwitch(
+                                    layoutMode = layoutMode,
+                                    onChange = ::switchLayoutMode,
+                                )
+                            }
+                        }
+                        if (layoutMode == HomeLayoutMode.LIST) {
+                            itemsIndexed(rows, key = { _, row -> row.first.id }) { index, row ->
+                                val (item, timeLabel) = row
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp, vertical = 3.dp)
+                                        .graphicsLayer {
+                                            val value = bodyAlphaState.value
+                                            alpha = value
+                                            val scale = 0.94f + 0.06f * value
+                                            scaleX = scale
+                                            scaleY = scale
+                                        }
+                                        .animateItem(
+                                            fadeInSpec = itemEnter,
+                                            placementSpec = itemPlacement,
+                                            fadeOutSpec = itemExit,
+                                        ),
+                                ) {
+                                    BookmarkSegmentedRow(
+                                        item = item,
+                                        index = children.size + index,
+                                        totalCount = rowTotal,
+                                        timeLabel = timeLabel,
+                                        onSelect = onSelect,
+                                        highlight = query.takeIf { it.isNotBlank() },
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(gridRows, key = { _, row -> "grid_${row.first().first.id}" }) { _, row ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Max)
+                                        .padding(horizontal = 16.dp, vertical = 5.dp)
+                                        .graphicsLayer {
+                                            val value = bodyAlphaState.value
+                                            alpha = value
+                                            val scale = 0.94f + 0.06f * value
+                                            scaleX = scale
+                                            scaleY = scale
+                                        }
+                                        .animateItem(
+                                            fadeInSpec = itemEnter,
+                                            placementSpec = itemPlacement,
+                                            fadeOutSpec = itemExit,
+                                        ),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    row.forEach { (item, timeLabel) ->
+                                        DashboardBookmarkGridCard(
+                                            item = item,
+                                            timeLabel = timeLabel,
+                                            selection = gridSelection,
+                                            onClick = onSelect,
+                                            onLongClick = {},
+                                            highlight = query.takeIf { it.isNotBlank() },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
+                                        )
+                                    }
+                                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     } else if (query.isNotBlank()) {

@@ -52,6 +52,7 @@ class DocsTest {
         val docs = listOfNotNull(
             File(root, "README.md").takeIf { it.isFile },
             File(root, "docs/spec/motion.md").takeIf { it.isFile },
+            File(root, "docs/spec/collections-v1.md").takeIf { it.isFile },
             adr.takeIf { it.isFile },
         )
         val prefixes = listOf("app/", "docs/", "extension/", "tools/")
