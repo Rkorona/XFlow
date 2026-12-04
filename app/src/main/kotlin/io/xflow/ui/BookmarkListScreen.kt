@@ -85,6 +85,7 @@ internal fun BookmarkListScreen(
     val lastSync by vm.lastSync.collectAsStateWithLifecycle()
     val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
     val totalCount by vm.totalCount.collectAsStateWithLifecycle()
+    val unfiledCount by vm.unfiledCount.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
     var tagDialog by remember { mutableStateOf(false) }
@@ -301,11 +302,20 @@ internal fun BookmarkListScreen(
             item(key = "quick_access_folders") {
                 DashboardFolderStrip(
                     total = totalCount,
+                    unfiledCount = unfiledCount,
+                    // 有任何筛选（文本/操作符/收藏夹/标签）时，「全部」就不是当前视图
+                    allSelected = !filtering,
+                    unfiledSelected = parsedQuery.unfiled,
                     collections = collections,
                     filter = filter.copy(collection = effectiveCollection, tag = effectiveTag),
                     onAll = {
+                        vm.setQuery("")
                         vm.setCollection(null)
                         vm.setTag(null)
+                    },
+                    onUnfiled = {
+                        // 再点一次同 chip = 取消，和收藏夹 chip 的行为一致
+                        if (parsedQuery.unfiled) vm.setQuery("") else vm.openUnfiled()
                     },
                     onCollection = vm::setCollection,
                 )
@@ -326,6 +336,7 @@ internal fun BookmarkListScreen(
             // filter is collected from StateFlow; cache delegated properties before null checks
             // so Kotlin can safely smart-cast the stable local values.
             val listTitle = when {
+                parsedQuery.unfiled -> "未分类"
                 parsedQuery.text.isNotBlank() -> "搜索结果"
                 parsedQuery.favorite -> "收藏"
                 parsedQuery.readState == false -> "未读"
@@ -354,9 +365,11 @@ internal fun BookmarkListScreen(
                 item(key = "empty_state") {
                     // 搜到 0 条 / 清空搜索时，空态和其它行一样淡入淡出，不再硬切。
                     EmptyState(
-                        query = filter.query,
+                        // 只有操作符（如 is:unfiled）时不要把原始查询串漏进文案；
+                        // 纯文本搜索才显示「没有匹配「xxx」」
+                        query = if (parsedQuery.text.isNotBlank()) filter.query else "",
                         hasFilter = effectiveCollection != null || effectiveTag != null ||
-                            parsedQuery.site != null || parsedQuery.untagged ||
+                            parsedQuery.site != null || parsedQuery.untagged || parsedQuery.unfiled ||
                             parsedQuery.favorite || parsedQuery.readState != null ||
                             parsedQuery.highlighted || parsedQuery.broken,
                         modifier = Modifier.animateItem(

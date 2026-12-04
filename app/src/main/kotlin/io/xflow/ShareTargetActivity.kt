@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
 import io.xflow.data.Folder
 import io.xflow.data.Item
+import io.xflow.data.deriveFolders
 import io.xflow.data.ensureFolderChain
 import io.xflow.data.meta.MetadataWorker
 import io.xflow.ui.ShareTargetScreen
@@ -67,8 +68,13 @@ class ShareTargetActivity : ComponentActivity() {
                 container.store.upsert(item, dirty = true)
             }
 
-            val folders = container.store.folders()
-            val popularTags = container.store.facets().first.take(10).map { it.first }
+            // 与收藏夹页同一套口径：注册表 ∪ 条目里出现的路径（扩展不写 collections.json）
+            val (tagCounts, referencedPaths) = container.store.facets()
+            val folders = deriveFolders(
+                registry = container.store.allFolders(),
+                referencedPaths = referencedPaths.map { it.first },
+            )
+            val popularTags = tagCounts.take(10).map { it.first }
             val tags = (popularTags + target.tags).distinct().sorted()
             if (isFinishing || isDestroyed) return@launch
 

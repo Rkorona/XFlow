@@ -124,8 +124,16 @@ class MemberLikePatternsTest {
     }
 
     @Test
-    fun `收藏夹筛选同时生成两种 JSON 转义形态`() {
-        val (where, args) = itemFilterFor(null, collection = "工作/前端", tag = null)
+    fun `未分类只看空 collections`() {
+        val (where, args) = itemFilterFor(null, null, null, unfiled = true)
+        assertTrue(where, where.contains(NO_COLLECTION))
+        assertEquals("未分类不需要绑定参数", 0, args.size)
+        // 与 untagged 是两个不同列，不能共用判定
+        assertFalse(where.contains("tags"))
+    }
+
+    @Test
+    fun `收藏夹筛选同时生成两种 JSON 转义形态`() {        val (where, args) = itemFilterFor(null, collection = "工作/前端", tag = null)
         assertTrue(where.contains("collections LIKE ? ESCAPE"))
         assertEquals(2, args.size)
         assertTrue(args.any { it == "%\"工作/前端\"%" })

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -19,8 +20,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -32,6 +35,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -55,9 +59,11 @@ import io.xflow.data.Folder
 internal fun CollectionsScreen(
     vm: AppViewModel,
     onOpenFolder: (String) -> Unit,
+    onOpenUnfiled: () -> Unit,
     onOpenTrash: () -> Unit,
 ) {
     val folders by vm.folders.collectAsStateWithLifecycle()
+    val unfiledCount by vm.unfiledCount.collectAsStateWithLifecycle()
     var showNewDialog by remember { mutableStateOf(false) }
     var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var menuFor by remember { mutableStateOf<Folder?>(null) }
@@ -78,6 +84,8 @@ internal fun CollectionsScreen(
     val rows = remember(tree, expandedIds) {
         flattenFolderTree(tree.childrenByParent, expandedIds)
     }
+    /** 没有收藏夹但还有未分类条目时，列表要能显示那一行，不能走空状态。 */
+    val showList = rows.isNotEmpty() || unfiledCount > 0
     val selectedFolders = remember(folders, selectedFolderIds) {
         folders.filter { it.id in selectedFolderIds }
     }
@@ -147,7 +155,7 @@ internal fun CollectionsScreen(
             )
         },
     ) { padding ->
-        if (roots.isEmpty()) {
+        if (!showList) {
             Box(
                 modifier = Modifier.padding(padding).fillMaxSize(),
                 contentAlignment = Alignment.Center,
@@ -190,6 +198,14 @@ internal fun CollectionsScreen(
                         title = if (selectionMode) "选择收藏夹" else "你的收藏夹",
                         note = if (selectionMode) "${selectedFolders.size} 已选" else "长按管理",
                     )
+                }
+                // 未分类是虚拟收藏夹：不建真的收藏夹、不写 collections.json，
+                // 只把「collections 为空」的条目聚合起来，点进去就是首页的 is:unfiled 筛选。
+                // 批量选择收藏夹时藏起来：它不是可选中/可删的收藏夹。
+                if (unfiledCount > 0 && !selectionMode) {
+                    item(key = "unfiled_row") {
+                        UnfiledRow(count = unfiledCount, onClick = onOpenUnfiled)
+                    }
                 }
                 itemsIndexed(rows, key = { _, row -> row.folder.id }) { index, row ->
                     val folder = row.folder
@@ -363,6 +379,63 @@ internal fun FolderActionsMenu(
 
 /** 展平后的树节点：[folder] 加上它在树里的 [depth]（0 = 顶级）。 */
 internal data class FolderRow(val folder: Folder, val depth: Int)
+
+/**
+ * 收藏夹根页顶部的「未分类」伪收藏夹。
+ *
+ * 它不是一条真的收藏夹记录：没有 id、没有 path、不进 `collections.json`，
+ * 只是「`collections` 为空」的条目计数。点进去就是首页的 `is:unfiled` 筛选，
+ * 在那里可以多选 → 「加入收藏夹」，条目一旦进收藏夹就自动离开这个视图。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun UnfiledRow(count: Int, onClick: () -> Unit) {
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+        colors = ListItemDefaults.segmentedColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+        leadingContent = {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Inbox,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "$count",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Icon(
+                    Icons.Default.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        content = {
+            Text(
+                text = "未分类",
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+    )
+}
 
 /** 收藏夹树的索引。 */
 internal class FolderTree(val childrenByParent: Map<String?, List<Folder>>) {

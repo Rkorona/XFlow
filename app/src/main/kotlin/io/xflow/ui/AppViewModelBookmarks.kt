@@ -110,7 +110,8 @@ fun AppViewModel.setDeleted(item: Item, deleted: Boolean) {
 fun AppViewModel.refreshMetadata(item: Item, onUpdated: (Item) -> Unit = {}) {
     if (item.deleted) return
     viewModelScope.launch {
-        container.store.enqueueMeta(listOf(item.id))
+        // 自动重试到上限的任务会停在队列里（保留失败原因），必须清零才会真的再抓一次
+        container.store.retryMeta(item.id)
         MetadataWorker.enqueue(container.appContext)
         announce("已重新排入网页信息抓取队列")
 
@@ -125,14 +126,32 @@ fun AppViewModel.refreshMetadata(item: Item, onUpdated: (Item) -> Unit = {}) {
         }
 
         reload()
-        if (completed) {
-            container.store.get(item.id)?.let(onUpdated)
+        val updated = container.store.get(item.id)
+        val changed = updated != null && (
+            updated.title != item.title ||
+                updated.excerpt != item.excerpt ||
+                updated.cover != item.cover ||
+                updated.favicon != item.favicon
+            )
+        if (changed && updated != null) {
+            onUpdated(updated)
             announce("网页信息已更新")
-        } else {
-            announce("网页信息仍在后台抓取，稍后可重新查看")
+            return@launch
         }
+        // 抓失败和“抓到了但页面本来就没 og 信息”要能区分开
+        val reason = container.store.metaProgress(item.id)?.lastError
+        announce(
+            when {
+                !completed -> "网页信息仍在后台抓取，稍后可重新查看"
+                reason != null -> "抓取失败：$reason（可稍后再试）"
+                else -> "这个页面没有可用的标题/摘要"
+            },
+        )
     }
 }
+
+/** 抓取进度：详情页用来显示「正在抓取」或「抓取失败：HTTP 403」。 */
+suspend fun AppViewModel.metaProgress(id: String) = container.store.metaProgress(id)
 
 /**
  * 修改链接。URL 是条目的身份（id = hash(canonical_url)），所以：

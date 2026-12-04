@@ -48,6 +48,16 @@ class SearchQueryTest {
     }
 
     @Test
+    fun `未分类`() {
+        val q = SearchQuery.parse("$UNFILED_QUERY  #旧")
+        assertTrue(q.unfiled)
+        assertFalse("不能和 is:untagged 搞混", q.untagged)
+        assertEquals("旧", q.tag)
+        assertFalse(q.isEmpty)
+        assertTrue("别名 is:nofolder 同样有效", SearchQuery.parse("is:nofolder").unfiled)
+    }
+
+    @Test
     fun `未知操作符按普通文本处理`() {
         val q = SearchQuery.parse("is:unknown c#")
         assertEquals("is:unknown c#", q.text)

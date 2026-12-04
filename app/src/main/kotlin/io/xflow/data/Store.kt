@@ -284,9 +284,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         readState: Boolean? = null,
         highlighted: Boolean = false,
         broken: Boolean = false,
+        unfiled: Boolean = false,
     ): List<Item> = read { db ->
         val (where, args) = itemFilter(
             search, collection, tag, site, untagged, favorite, readState, highlighted, broken,
+            unfiled,
         )
         db.rawQuery(
             "SELECT $UI_COLUMNS FROM items WHERE $where ORDER BY created_at DESC, id",
@@ -332,6 +334,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
+    /** 「未分类」条数（不属于任何收藏夹）。收藏夹根页顶部那个伪收藏夹用它。 */
+    suspend fun countUnfiled(): Int = read { db ->
+        db.rawQuery("SELECT COUNT(*) FROM items WHERE deleted = 0 AND $NO_COLLECTION", null)
+            .use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+    }
+
     suspend fun query(
         search: String? = null,
         collection: String? = null,
@@ -342,10 +350,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         readState: Boolean? = null,
         highlighted: Boolean = false,
         broken: Boolean = false,
+        unfiled: Boolean = false,
     ): List<Item> =
         read { db ->
             val (where, args) = itemFilter(
                 search, collection, tag, site, untagged, favorite, readState, highlighted, broken,
+                unfiled,
             )
             db.rawQuery(
                 "SELECT * FROM items WHERE $where ORDER BY created_at DESC, id",
@@ -366,9 +376,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         readState: Boolean?,
         highlighted: Boolean,
         broken: Boolean,
+        unfiled: Boolean,
     ): Pair<String, Array<String>> =
         itemFilterFor(
             search, collection, tag, site, untagged, favorite, readState, highlighted, broken,
+            unfiled,
         )
 
     override suspend fun all(): List<Item> = read { db ->
@@ -614,19 +626,54 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
 
     suspend fun pendingMeta(limit: Int): List<PendingMeta> = read { db ->
         db.rawQuery(
-            "SELECT id, attempts FROM pending_meta ORDER BY attempts, rowid LIMIT ?",
-            arrayOf(limit.toString()),
+            // 失败到上限的行**留着**（用来在 UI 上显示失败原因），但不再自动重试
+            "SELECT id, attempts FROM pending_meta WHERE attempts < ? " +
+                "ORDER BY attempts, rowid LIMIT ?",
+            arrayOf(META_MAX_ATTEMPTS.toString(), limit.toString()),
         ).use { c ->
             buildList { while (c.moveToNext()) add(PendingMeta(c.getString(0), c.getInt(1))) }
         }
     }
 
-    /** 按书签 ID 精确检查元数据任务，避免大队列截断造成误判。 */
+    /** 按书签 ID 精确检查元数据任务，避免大队列截断造成误判。已放弃的不算"还在排队"。 */
     suspend fun hasPendingMeta(id: String): Boolean = read { db ->
         db.rawQuery(
-            "SELECT 1 FROM pending_meta WHERE id = ? LIMIT 1",
-            arrayOf(id),
+            "SELECT 1 FROM pending_meta WHERE id = ? AND attempts < ? LIMIT 1",
+            arrayOf(id, META_MAX_ATTEMPTS.toString()),
         ).use { c -> c.moveToFirst() }
+    }
+
+    /** 抓取进度；详情页用它显示「正在抓取 / 抓取失败：HTTP 403」。 */
+    suspend fun metaProgress(id: String): MetaProgress? = read { db ->
+        db.rawQuery(
+            "SELECT attempts, last_error FROM pending_meta WHERE id = ?",
+            arrayOf(id),
+        ).use { c ->
+            if (!c.moveToFirst()) {
+                null
+            } else {
+                MetaProgress(
+                    attempts = c.getInt(0),
+                    lastError = c.getString(1),
+                    pending = c.getInt(0) < META_MAX_ATTEMPTS,
+                )
+            }
+        }
+    }
+
+    /**
+     * 手动重试：清零次数和错误后重新排队。
+     *
+     * 自动重试到上限后会**停在队列里**，不显式重置的话
+     * 详情页的「重新抓取」永远不会真的再发一次请求。
+     */
+    suspend fun retryMeta(id: String) = write { db ->
+        db.execSQL(
+            "INSERT INTO pending_meta (id, attempts, last_error) VALUES (?, 0, NULL) " +
+                "ON CONFLICT(id) DO UPDATE SET attempts = 0, last_error = NULL",
+            arrayOf(id),
+        )
+        db.update(TABLE_ITEMS, ContentValues().apply { put("meta_done", 0) }, "id = ?", arrayOf(id))
     }
 
     suspend fun markMetaDone(id: String) = write { db ->
@@ -634,19 +681,23 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         db.update(TABLE_ITEMS, ContentValues().apply { put("meta_done", 1) }, "id = ?", arrayOf(id))
     }
 
-    /** 重试到 [maxAttempts] 次就放弃，否则同一条会在每次同步时重新排队。 */
-    suspend fun markMetaFailed(id: String, error: String, maxAttempts: Int = 3) = write { db ->
+    /**
+     * 抓失败：累计次数与原因，到 [maxAttempts] 就**只是停下来**，不删行。
+     *
+     * 旧写法超过上限直接删行 + `meta_done = 1`，失败原因随之消失：
+     * 用户看到「未设置标题」却无从知道是抓失败了，也没法手动补。
+     * 现在行留着（`attempts >= META_MAX_ATTEMPTS` 即视为放弃），
+     * 详情页能显示原因，点「重新抓取」走 [retryMeta] 清零重排。
+     */
+    suspend fun markMetaFailed(
+        id: String,
+        error: String,
+        maxAttempts: Int = META_MAX_ATTEMPTS,
+    ) = write { db ->
         db.execSQL(
-            "UPDATE pending_meta SET attempts = attempts + 1, last_error = ? WHERE id = ?",
-            arrayOf(error.take(200), id),
+            "UPDATE pending_meta SET attempts = MIN(attempts + 1, ?), last_error = ? WHERE id = ?",
+            arrayOf<Any>(maxAttempts, error.take(200), id),
         )
-        val attempts = db.rawQuery("SELECT attempts FROM pending_meta WHERE id = ?", arrayOf(id)).use { c ->
-            if (c.moveToFirst()) c.getInt(0) else maxAttempts
-        }
-        if (attempts >= maxAttempts) {
-            db.delete("pending_meta", "id = ?", arrayOf(id))
-            db.update(TABLE_ITEMS, ContentValues().apply { put("meta_done", 1) }, "id = ?", arrayOf(id))
-        }
     }
 
     /**
@@ -857,6 +908,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
 /** 待抓取元数据的队列项。 */
 data class PendingMeta(val id: String, val attempts: Int)
 
+/** 一条书签的元数据抓取进度；[pending] 为 false 表示已放弃（次数用完）。 */
+data class MetaProgress(val attempts: Int, val lastError: String?, val pending: Boolean)
+
 /**
  * 成员关系（collections / tags）在 items 列里的 LIKE 匹配模式。
  *
@@ -865,6 +919,19 @@ data class PendingMeta(val id: String, val attempts: Int)
  * 在列里可能是 `["Harness/OpenCode"]` 也可能是 `["Harness\\/OpenCode"]`，
  * 两种形态都要匹配，否则子收藏夹页永远查不到成员（顶层收藏夹不受影响）。
  */
+/**
+ * 元数据抓取最多自动重试几次。用完之后队列行留下来当「失败记录」：
+ * 不再自动重试，但详情页能显示原因，用户也可以用「重新抓取」清零重排。
+ */
+internal const val META_MAX_ATTEMPTS = 3
+
+/** 「未分类」= 不属于任何收藏夹，也就是 `collections` 为空数组。
+ *
+ * 只认空数组、不认「收藏夹已不存在」的悬挂引用：悬挂引用是另一端的问题
+ * （扩展只写条目、不写 `collections.json`），混进来会让计数随时漂移。
+ */
+internal const val NO_COLLECTION = "(collections IS NULL OR collections = '[]')"
+
 internal fun memberLikePatterns(value: String): List<String> {
     val plain = "%\"${escapeLikeLiteral(value)}\"%"
     if ('/' !in value) return listOf(plain)
@@ -899,6 +966,7 @@ internal fun itemFilterFor(
     readState: Boolean? = null,
     highlighted: Boolean = false,
     broken: Boolean = false,
+    unfiled: Boolean = false,
 ): Pair<String, Array<String>> {
     val where = StringBuilder("deleted = 0")
     val args = mutableListOf<String>()
@@ -943,6 +1011,7 @@ internal fun itemFilterFor(
     if (untagged) {
         where.append(" AND (tags IS NULL OR tags = '[]')")
     }
+    if (unfiled) where.append(" AND $NO_COLLECTION")
     if (favorite) where.append(" AND favorite = 1")
     if (readState != null) where.append(" AND read = ${if (readState) 1 else 0}")
     if (highlighted) where.append(" AND state_json LIKE '%\"quote\"%'")

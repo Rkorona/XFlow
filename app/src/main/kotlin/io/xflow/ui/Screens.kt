@@ -213,6 +213,11 @@ fun XFlowRoot(vm: AppViewModel) {
                                 selection.clear()
                                 navigateTo(Screen.FolderPage(id), ScreenMotion.Forward)
                             },
+                            onOpenUnfiled = {
+                                selection.clear()
+                                vm.openUnfiled()
+                                navigateTo(Screen.BookmarkList, ScreenMotion.TopLevel)
+                            },
                             onOpenTrash = {
                                 trashReturn = Screen.Collections
                                 navigateTo(Screen.Trash, ScreenMotion.Forward)

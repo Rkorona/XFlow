@@ -40,9 +40,17 @@ fun AppViewModel.deleteFolders(selected: List<Folder>) {
     }
     viewModelScope.launch {
         val allFolders = container.store.allFolders().filterNot { it.deleted }
-        val doomed = allFolders.filter { folder ->
+        val registered = allFolders.filter { folder ->
             rootPaths.any { root -> folder.path == root || folder.path.startsWith("$root/") }
         }
+        // 派生收藏夹（扩展写出来的路径）只在内存里，注册表里没有记录：
+        // 删它们必须现造墓碑，否则另一台设备上的 collections 引用会把它带回来。
+        val registeredIds = registered.mapTo(HashSet()) { it.id }
+        val derived = folders.value.filter { folder ->
+            folder.id !in registeredIds &&
+                rootPaths.any { root -> folder.path == root || folder.path.startsWith("$root/") }
+        }
+        val doomed = registered + derived
         if (doomed.isEmpty()) return@launch
 
         val doomedPaths = doomed.map { it.path }.toSet()
@@ -55,7 +63,7 @@ fun AppViewModel.deleteFolders(selected: List<Folder>) {
         }
         if (detached.isNotEmpty()) container.store.upsertAll(detached, dirty = true)
 
-        val actualRootPaths = rootPaths.filter { root -> doomed.any { it.path == root } }
+        val actualRootPaths = rootPaths.filter { root -> doomedPaths.any { it == root } }
         val actualRoots = actualRootPaths.size
         val childCount = (doomed.size - actualRoots).coerceAtLeast(0)
         announce(
@@ -138,9 +146,17 @@ private fun AppViewModel.relocateFolder(
             return@launch
         }
 
-        val affected = container.store.allFolders().filter {
+        // 注册表里的子树 + 派生收藏夹（只在内存里、注册表没建过）都要能改名/移动；
+        // 派生节点落库时现造一条记录，旧路径补一条墓碑。
+        val registered = container.store.allFolders().filter {
             !it.deleted && (it.id == folder.id || it.path.startsWith("${folder.path}/"))
         }
+        val registeredIds = registered.mapTo(HashSet()) { it.id }
+        val derived = folders.value.filter {
+            it.id !in registeredIds &&
+                (it.id == folder.id || it.path.startsWith("${folder.path}/"))
+        }
+        val affected = registered + derived
         if (affected.isEmpty()) return@launch
         val renames = affected.map { f ->
             f to (newPath + f.path.removePrefix(folder.path))

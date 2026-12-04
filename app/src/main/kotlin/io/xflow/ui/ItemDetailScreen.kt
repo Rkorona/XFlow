@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -75,6 +76,8 @@ import coil3.compose.AsyncImage
 import io.xflow.data.Folder
 import io.xflow.data.Item
 import io.xflow.data.ItemImages
+import io.xflow.data.MetaProgress
+import kotlinx.coroutines.delay
 
 // 详情 / 编辑页。
 
@@ -102,6 +105,10 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
+    /** 抓取进度：非 null 且 `pending` = 正在抓，`lastError` = 上次失败的原因。 */
+    var metaProgress by remember { mutableStateOf<MetaProgress?>(null) }
+    /** 手动重试后自增，让下面的轮询重新开一轮。 */
+    var metaWatch by remember { mutableStateOf(0) }
     /** 详情内容随页面一起淡入，而不是「加载完直接砸到屏幕上」。 */
     var contentRevealed by remember { mutableStateOf(false) }
 
@@ -121,6 +128,17 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
         tagSelection = found?.tags?.toSet() ?: emptySet()
         collectionSelection = found?.collections?.toSet() ?: emptySet()
         loaded = true
+    }
+
+    // 抓取中就在这张卡片上明说「正在抓取」，失败了就说出原因（HTTP 403 / 超时…）。
+    // 以前这两件事都是静默的：标题空着，用户只能猜是不是 Bug。
+    LaunchedEffect(id, metaWatch) {
+        while (true) {
+            val progress = vm.metaProgress(id)
+            metaProgress = progress
+            if (progress == null || !progress.pending) break
+            delay(1_200)
+        }
     }
 
     BackHandler(onBack = onBack)
@@ -316,6 +334,43 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        val progress = metaProgress
+                        val failure = progress?.takeIf { !it.pending }?.lastError
+                        if (progress != null && progress.pending) {
+                            Text(
+                                text = "正在抓取网页信息…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (failure != null) {
+                            Text(
+                                text = "抓取失败：$failure",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        // 没标题或上次失败时，把重试放在这里，而不是藏在 ⋮ 里
+                        if (!current.deleted && (title.value.isBlank() || failure != null)) {
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                onClick = {
+                                    vm.refreshMetadata(current) { updated ->
+                                        item = updated
+                                        title.value = updated.title.orEmpty()
+                                        excerpt.value = updated.excerpt.orEmpty()
+                                    }
+                                    metaWatch++
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (failure != null) "重新抓取" else "抓取网页信息")
+                            }
+                        }
                     }
                     if (!current.deleted) {
                         IconButton(onClick = { editInfoSheet = true }) {

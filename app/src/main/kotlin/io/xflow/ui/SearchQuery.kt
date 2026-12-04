@@ -1,5 +1,8 @@
 package io.xflow.ui
 
+/** 「未分类」视图的查询串；收藏夹根页的伪收藏夹和单测共用一份。 */
+internal const val UNFILED_QUERY = "is:unfiled"
+
 /**
  * 搜索框里的操作符解析。
  *
@@ -8,6 +11,7 @@ package io.xflow.ui
  *  - `folder:工作/前端`：按收藏夹筛选
  *  - `site:github.com`：按域名（含子域名）
  *  - `is:untagged`：只看没打标签的条目
+ *  - `is:unfiled`：只看不属于任何收藏夹的条目（与收藏夹页顶部的「未分类」同一口径）
  *  - 其余词仍然走标题/URL/摘要/标签/收藏夹的 LIKE
  *
  * 操作符只在**空格分隔的 token** 里识别，所以 `c#`、`http://x/a:b` 不会被误判。
@@ -19,6 +23,8 @@ internal data class SearchQuery(
     val folder: String? = null,
     val site: String? = null,
     val untagged: Boolean = false,
+    /** 不属于任何收藏夹（`collections` 为空）。 */
+    val unfiled: Boolean = false,
     val favorite: Boolean = false,
     /** true = 已读，false = 未读，null = 不限。 */
     val readState: Boolean? = null,
@@ -27,7 +33,7 @@ internal data class SearchQuery(
 ) {
     val isEmpty: Boolean
         get() = text.isBlank() && tag == null && folder == null && site == null &&
-            !untagged && !favorite && readState == null && !highlighted && !broken
+            !untagged && !unfiled && !favorite && readState == null && !highlighted && !broken
 
     companion object {
         fun parse(raw: String?): SearchQuery {
@@ -36,6 +42,7 @@ internal data class SearchQuery(
             var folder: String? = null
             var site: String? = null
             var untagged = false
+            var unfiled = false
             var favorite = false
             var readState: Boolean? = null
             var highlighted = false
@@ -51,6 +58,8 @@ internal data class SearchQuery(
                     token.startsWith("site:", ignoreCase = true) && token.length > 5 ->
                         site = normalizeSite(token.substring(5))
                     token.equals("is:untagged", ignoreCase = true) -> untagged = true
+                    token.equals("is:unfiled", ignoreCase = true) ||
+                        token.equals("is:nofolder", ignoreCase = true) -> unfiled = true
                     token.equals("is:favorite", ignoreCase = true) ||
                         token.equals("is:starred", ignoreCase = true) -> favorite = true
                     token.equals("is:unread", ignoreCase = true) -> readState = false
@@ -66,6 +75,7 @@ internal data class SearchQuery(
                 folder = folder,
                 site = site,
                 untagged = untagged,
+                unfiled = unfiled,
                 favorite = favorite,
                 readState = readState,
                 highlighted = highlighted,

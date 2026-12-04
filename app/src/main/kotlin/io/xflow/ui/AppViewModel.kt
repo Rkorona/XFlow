@@ -6,6 +6,7 @@ import io.xflow.AppContainer
 import io.xflow.data.Folder
 import io.xflow.data.Item
 import io.xflow.data.SyncRecord
+import io.xflow.data.deriveFolders
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +51,10 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     /** 收藏夹页正在浏览的收藏夹里的书签。 */
     private val _browsedItems = MutableStateFlow<List<Item>>(emptyList())
     val browsedItems = _browsedItems.asStateFlow()
+
+    /** 「未分类」条数：收藏夹根页顶部那个伪收藏夹显示用。 */
+    private val _unfiledCount = MutableStateFlow(0)
+    val unfiledCount = _unfiledCount.asStateFlow()
 
     /** 回收站内的书签墓碑；只由回收站页面订阅。 */
     private val _deletedItems = MutableStateFlow<List<Item>>(emptyList())
@@ -258,6 +263,17 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
         _folderQuery.value = value
     }
 
+    /**
+     * 收藏夹根页的「未分类」伪收藏夹：回首页、按 `is:unfiled` 过滤。
+     *
+     * 不建真的收藏夹（也不写 `collections.json`）：「未分类」= `collections` 为空，
+     * 一旦条目被移进收藏夹就自动离开这个视图，不需要额外状态，也不会两边打架。
+     */
+    fun openUnfiled() = _filter.update {
+        resetHomePaging()
+        it.copy(query = UNFILED_QUERY, tag = null, collection = null)
+    }
+
     internal fun setFolderSort(mode: HomeSortMode) {
         _folderSort.value = mode
     }
@@ -289,6 +305,7 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
             readState = q.readState,
             highlighted = q.highlighted,
             broken = q.broken,
+            unfiled = q.unfiled,
         )
         _totalCount.value = container.store.count()
         reloadBrowsed()
@@ -309,11 +326,18 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
             readState = q.readState,
             highlighted = q.highlighted,
             broken = q.broken,
+            unfiled = q.unfiled,
         )
         val (tags, collections) = container.store.facets()
         _tags.value = tags
         _collections.value = collections
-        _folders.value = container.store.folders()
+        // 树 = 注册表 ∪ 条目引用的路径：扩展只写条目、不写 collections.json，
+        // 不派生的话在扩展里手填的收藏夹在 App 里就永远看不见（见 deriveFolders）。
+        _folders.value = deriveFolders(
+            registry = container.store.allFolders(),
+            referencedPaths = collections.map { it.first },
+        )
+        _unfiledCount.value = container.store.countUnfiled()
         _totalCount.value = container.store.count()
         _deletedCount.value = container.store.countDeleted()
         _pendingChanges.value = container.store.pendingChangeCount()

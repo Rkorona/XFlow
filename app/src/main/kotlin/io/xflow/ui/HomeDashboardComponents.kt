@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -471,7 +472,7 @@ internal fun DashboardStats(
             // 三格都能点：清筛选 / 去收藏夹 / 去设置 —— 让概览卡从"装饰"变成入口
             StatCell(
                 value = bookmarkCount.toString(),
-                label = "全部收藏",
+                label = "收藏总数",
                 onClick = onAll,
                 onClickLabel = "清空筛选，显示全部收藏",
                 modifier = Modifier.weight(1f),
@@ -662,9 +663,13 @@ internal fun DashboardSectionHeading(
 @Composable
 internal fun DashboardFolderStrip(
     total: Int,
+    unfiledCount: Int,
+    allSelected: Boolean,
+    unfiledSelected: Boolean,
     collections: List<Pair<String, Int>>,
     filter: ListFilter,
     onAll: () -> Unit,
+    onUnfiled: () -> Unit,
     onCollection: (String?) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -674,7 +679,9 @@ internal fun DashboardFolderStrip(
     ) {
         item(key = "all") {
             ToggleButton(
-                checked = filter.collection == null && filter.tag == null,
+                // 有任一筛选时「全部」不算当前视图：否则搜索结果上挂着一个高亮的
+                // 「全部 16」，看起来像"这 16 条就是筛出来的"。
+                checked = allSelected,
                 onCheckedChange = { onAll() },
                 shapes = pillToggleShapes(),
                 colors = ToggleButtonDefaults.colors(
@@ -686,6 +693,30 @@ internal fun DashboardFolderStrip(
                 Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(7.dp))
                 Text("全部 $total", maxLines = 1)
+            }
+        }
+        // 「未分类」不是收藏夹，但它是用户最想看的一个分类：没归类的条目在哪。
+        // 计数为 0 时不占位（和收藏夹页那一行同一个口径）。
+        if (unfiledCount > 0) {
+            item(key = "unfiled") {
+                ToggleButton(
+                    checked = unfiledSelected,
+                    onCheckedChange = { onUnfiled() },
+                    shapes = pillToggleShapes(),
+                    colors = ToggleButtonDefaults.colors(
+                        containerColor = colors.surfaceContainerHigh,
+                        checkedContainerColor = colors.primary,
+                        checkedContentColor = colors.onPrimary,
+                    ),
+                ) {
+                    Icon(
+                        Icons.Outlined.Inbox,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text("未分类 · $unfiledCount", maxLines = 1)
+                }
             }
         }
         items(collections.take(10), key = { "folder_${it.first}" }) { (name, count) ->
