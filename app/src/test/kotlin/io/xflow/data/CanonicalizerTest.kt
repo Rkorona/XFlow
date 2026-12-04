@@ -56,6 +56,28 @@ class CanonicalizerTest {
     }
 
     @Test
+    fun `input normalization repairs common manual-entry mistakes`() {
+        assertEquals("https://github.com", Canonicalizer.normalizeInput("https:/github.com"))
+        assertEquals("https://github.com", Canonicalizer.normalizeInput("https:github.com"))
+        assertEquals("https://github.com", Canonicalizer.normalizeInput("//github.com"))
+        assertEquals("https://github.com", Canonicalizer.normalizeInput("github.com"))
+        assertEquals("http://example.com", Canonicalizer.normalizeInput("http:/example.com"))
+
+        // 结尾有没有 / 都可以；缺的是 scheme 后面的双斜杠。
+        val withSlash = Canonicalizer.canonicalize("https://github.com/")
+        val withoutSlash = Canonicalizer.canonicalize("https://github.com")
+        assertEquals(withSlash, withoutSlash)
+        assertEquals(withSlash, Canonicalizer.canonicalize(Canonicalizer.normalizeInput("https:/github.com")))
+    }
+
+    @Test
+    fun `invalid input still fails with an actionable message`() {
+        val error = runCatching { Canonicalizer.canonicalize("https:/") }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error!!.message.orEmpty().contains("以 http:// 或 https:// 开头"))
+    }
+
+    @Test
     fun `id is stable across canonical inputs of the same page`() {
         val variants = listOf(
             "https://example.com/post",

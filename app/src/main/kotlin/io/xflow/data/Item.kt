@@ -1,6 +1,7 @@
 package io.xflow.data
 
 import androidx.compose.runtime.Immutable
+import io.xflow.data.meta.LinkHealth
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -43,6 +44,14 @@ data class Item(
     /** 仅本地状态：有未推送改动。不会写进仓库里的 JSON。 */
     val dirty: Boolean = false,
     val rawJson: String = "{}",
+    /** 从旧版本/其它设备读到 `source` 被写成整段 JSON 的坏数据，已在本机清理。 */
+    val sourceRepaired: Boolean = false,
+    /** 收藏/已读/笔记/高亮；字段级 LWW，见 ADR 0010。 */
+    val state: ItemState = ItemState(),
+    /** 本地坏链检查结果，不写进仓库、不参与同步。 */
+    val linkHealth: Int = LinkHealth.UNKNOWN.code,
+    val linkCheckedAt: String? = null,
+    val linkCode: Int? = null,
 ) {
     // 以下三个是「派生值」，但必须构造时算一次而不是用 getter：
     // host 在列表行的每一帧里会被读 4~5 次（overline / 封面渐变 / favicon / initials），
@@ -67,8 +76,8 @@ data class Item(
      *   未知字段才能原样写回（ADR 0002 / D2 的硬性规则）。
      */
     fun toJson(baseRaw: String? = null): String {
-        val source = rawJson.ifBlank { baseRaw.orEmpty() }
-        val o = runCatching { JSONObject(source) }.getOrElse { JSONObject() }
+        val raw = rawJson.ifBlank { baseRaw.orEmpty() }
+        val o = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
         o.put("schema", SCHEMA)
         o.put("id", id)
         o.put("id_algo", idAlgo)
@@ -83,8 +92,12 @@ data class Item(
         o.put("created_at", createdAt)
         o.put("updated_at", updatedAt)
         o.put("deleted", deleted)
-        o.put("source", source)
+        // 注意：这里必须是条目自己的 `source`，不是上面的 `raw`。
+        // 旧实现把局部变量命名为 source，结果整段 raw JSON 被写进 source，
+        // 每次编辑再嵌套一层（真实事故：单条 raw 涨到 13MB，导出直接崩）。
+        o.put("source", safeSource(source))
         o.put("device", device)
+        if (state.isEmpty) o.remove("state") else o.put("state", state.toJson())
         // 墓碑只保留“这是哪条、什么时候删的”，不把书签内容留在仓库里冒充活条目
         return if (deleted) minimalTombstone(o).toString(2) else o.toString(2)
     }
@@ -131,12 +144,26 @@ data class Item(
 
         fun fromJson(text: String): Item {
             val o = JSONObject(text)
+            val sourceValue = o.optString("source")
+            val repaired = isCorruptSource(sourceValue)
+            if (repaired) o.put("source", "legacy")
             val url = o.optString("url").ifBlank { o.optString("canonical_url") }
             require(url.isNotBlank()) { "item without url: ${text.take(120)}" }
             val canonical = o.optString("canonical_url").ifBlank {
                 runCatching { Canonicalizer.canonicalize(url) }.getOrDefault(url)
             }
             val ts = o.optString("created_at").ifBlank { nowIso() }
+            val updatedAt = o.optString("updated_at").ifBlank { ts }
+            val device = o.optString("device")
+            var state = ItemState.fromJson(o.optJSONObject("state"))
+            // 老扩展把选中文字写在 extra.highlight；迁移成一条 highlight（extra 原样保留）。
+            val legacyHighlight = o.optJSONObject("extra")
+                ?.takeUnless { it.isNull("highlight") }
+                ?.optString("highlight")
+                ?.takeIf { it.isNotBlank() }
+            if (legacyHighlight != null && state.highlights.none { it.quote == legacyHighlight }) {
+                state = state.withHighlight(legacyHighlight, null, updatedAt, device)
+            }
             return Item(
                 id = o.optString("id").ifBlank { Canonicalizer.itemId(canonical) },
                 url = url,
@@ -148,12 +175,14 @@ data class Item(
                 tags = o.strList("tags"),
                 collections = o.strList("collections"),
                 createdAt = ts,
-                updatedAt = o.optString("updated_at").ifBlank { ts },
+                updatedAt = updatedAt,
                 deleted = o.optBoolean("deleted", false),
                 source = o.optString("source").ifBlank { "manual" },
-                device = o.optString("device"),
+                device = device,
                 idAlgo = o.optInt("id_algo", Canonicalizer.ID_ALGO),
-                rawJson = text,
+                rawJson = if (repaired) o.toString() else text,
+                sourceRepaired = repaired,
+                state = state,
             )
         }
 
@@ -167,11 +196,12 @@ data class Item(
             source: String,
             device: String,
         ): Item {
-            val canonical = Canonicalizer.canonicalize(url)
+            val normalized = Canonicalizer.normalizeInput(url)
+            val canonical = Canonicalizer.canonicalize(normalized)
             val ts = nowIso()
             return Item(
                 id = Canonicalizer.itemId(canonical),
-                url = url.trim(),
+                url = normalized,
                 canonicalUrl = canonical,
                 title = title?.takeIf { it.isNotBlank() },
                 excerpt = excerpt?.takeIf { it.isNotBlank() }?.take(2000),
@@ -190,6 +220,14 @@ data class Item(
         }
     }
 }
+
+private const val MAX_SOURCE_LENGTH = 256
+
+private fun isCorruptSource(value: String): Boolean =
+    value.length > MAX_SOURCE_LENGTH || value.trimStart().startsWith("{")
+
+private fun safeSource(value: String): String =
+    if (value.isBlank()) "manual" else if (isCorruptSource(value)) "legacy" else value
 
 private fun JSONObject.putNullable(key: String, value: String?) {
     if (value == null) put(key, JSONObject.NULL) else put(key, value)

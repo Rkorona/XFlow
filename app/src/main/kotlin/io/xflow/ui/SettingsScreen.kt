@@ -35,6 +35,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.xflow.data.sync.SyncEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,11 +64,25 @@ private fun SyncSpinner(isSyncing: () -> Boolean) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
+internal fun SettingsScreen(
+    vm: AppViewModel,
+    onBack: () -> Unit,
+    onOpenDuplicates: () -> Unit,
+) {
     val settings = vm.settings
     /** 包成 lambda 而不直接读：让订阅（以及“已保存？”的重算）落在真正消费它的 composable 里 */
     val isSyncing: () -> Boolean = remember(vm) { { vm.syncing.value } }
     val isTokenSaved: () -> Boolean = remember(settings) { { settings.hasToken } }
+    val pending by vm.pendingChanges.collectAsStateWithLifecycle()
+    val lastSync by vm.lastSync.collectAsStateWithLifecycle()
+    val latestSync = lastSync
+    val lastSuccess = settings.lastSyncAt
+    val statusLine = when {
+        latestSync != null && !latestSync.ok -> "上次同步失败 · ${relativeTime(latestSync.at)}"
+        pending > 0 -> "待推送 $pending 项 · 上次成功 ${relativeTime(lastSuccess).ifBlank { "—" }}"
+        lastSuccess != null -> "上次同步 · ${relativeTime(lastSuccess)}"
+        else -> "分支 ${settings.branch.ifBlank { "main" }} · 已就绪"
+    }
 
     // 表单值统一放在一个稳定对象里（每个字段一个 MutableState）：
     // 旧写法是 5 个 `var xxx by remember`，每敲一个字符整页重组。
@@ -81,6 +96,7 @@ internal fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
     var purgeable by remember { mutableStateOf(Purgeable()) }
     var confirmPurge by remember { mutableStateOf<Int?>(null) } // 待确认的天数：30 或 0
+    var confirmRebuild by remember { mutableStateOf(false) }
     var showRepoSpec by rememberSaveable { mutableStateOf(false) }
     // settings.hasToken 不是快照状态；存/清 PAT 后自增一下，让「已保存」标签能刷新
     var tokenEpoch by remember { mutableIntStateOf(0) }
@@ -127,6 +143,44 @@ internal fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
         }
     }
 
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                vm.announce("正在生成完整备份…")
+                val json = vm.exportJson()
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)!!.use {
+                            it.write(json.toByteArray(Charsets.UTF_8))
+                        }
+                    }
+                }.onSuccess { vm.announce("已导出完整备份") }
+                    .getOrElse { vm.announce("导出失败：${it.message}") }
+            }
+        }
+    }
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)!!.use {
+                            it.readBytes().toString(Charsets.UTF_8)
+                        }
+                    }
+                }.getOrElse {
+                    vm.announce("读取文件失败：${it.message}")
+                    null
+                } ?: return@launch
+                vm.importJson(text)
+            }
+        }
+    }
+
     LaunchedEffect(Unit) { purgeable = vm.purgeable() }
 
     BackHandler(onBack = onBack)
@@ -141,8 +195,12 @@ internal fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 title = { Text("同步与设置") },
                 subtitle = {
                     Text(
-                        text = settings.lastSyncAt?.let { "上次同步 · $it" }
-                            ?: "配置私有 GitHub 仓库实现跨设备书签同步",
+                        text = when {
+                            latestSync != null && !latestSync.ok ->
+                                "上次同步失败 · ${relativeTime(latestSync.at)}"
+                            lastSuccess != null -> "上次同步 · ${relativeTime(lastSuccess)}"
+                            else -> "配置私有 GitHub 仓库实现跨设备书签同步"
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -170,6 +228,8 @@ internal fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             ) {
                 SyncStatusCard(
                 draft = draft,
+                statusLine = statusLine,
+                lastError = latestSync?.takeIf { !it.ok }?.message,
                 isTokenSaved = isTokenSaved,
                 isSyncing = isSyncing,
                 onSaveAndSync = {
@@ -214,7 +274,7 @@ internal fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             // ------------------------------------------------------------ 数据与维护
             SettingsCategory(
                 title = "数据与维护",
-                description = "只影响本机：导入导出、补全元数据、清理回收站里的墓碑",
+                description = "导入导出、补全元数据、从仓库重建缓存、清理回收站里的墓碑",
             ) {
                 ImportExportCard(
                     onExport = {
@@ -222,15 +282,48 @@ internal fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                         exportLauncher.launch("xflow-bookmarks-$date.html")
                     },
                     onImport = importLauncher::launch,
+                    onExportJson = {
+                        val date = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+                        exportJsonLauncher.launch("xflow-backup-$date.json")
+                    },
+                    onImportJson = importJsonLauncher::launch,
                 )
                 MaintenanceSection(
                     purgeable = purgeable,
                     onFillMissingMeta = vm::fillMissingMetadata,
+                    onFindDuplicates = onOpenDuplicates,
+                    onCheckLinks = vm::checkLinks,
+                    onRebuild = { confirmRebuild = true },
                     onPurgeAged = { confirmPurge = SyncEngine.DEFAULT_PURGE_DAYS },
                     onPurgeAll = { confirmPurge = 0 },
                 )
             }
         }
+    }
+
+    if (confirmRebuild) {
+        AlertDialog(
+            onDismissRequest = { confirmRebuild = false },
+            title = { Text("从仓库重建本地？") },
+            text = {
+                Text(
+                    "会先尝试推送本地未同步的改动；推送失败就中止，不会清数据。\n\n" +
+                        "成功后清空本机的书签缓存、收藏夹和同步游标，再从仓库全量拉取。" +
+                        "设置、PAT 和最近搜索不受影响。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRebuild = false
+                        vm.rebuildFromRepo()
+                    },
+                ) { Text("重建") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRebuild = false }) { Text("取消") }
+            },
+        )
     }
 
     val purgeDays = confirmPurge

@@ -2,6 +2,7 @@ package io.xflow.ui
 
 import androidx.lifecycle.viewModelScope
 import io.xflow.data.Folder
+import io.xflow.data.ensureFolderChain
 import io.xflow.data.Item
 import kotlinx.coroutines.launch
 
@@ -70,9 +71,7 @@ fun AppViewModel.deleteFolders(selected: List<Folder>) {
 }
 
 /**
- * 重命名收藏夹：路径变了 → 整棵子树换新 id。
- * 旧记录打墓碑（让其他设备知道旧路径没了），新路径全量重建，
- * 成员书签的 collections 同步改写前缀。
+ * 重命名收藏夹：只改最后一段，父级不变。
  */
 fun AppViewModel.renameFolder(folder: Folder, newName: String) {
     val clean = newName.trim()
@@ -84,10 +83,60 @@ fun AppViewModel.renameFolder(folder: Folder, newName: String) {
         announce("名称不能包含 /")
         return
     }
+    relocateFolder(
+        folder = folder,
+        newParentPath = folder.path.substringBeforeLast('/', missingDelimiterValue = ""),
+        newName = clean,
+    )
+}
+
+/**
+ * 移动收藏夹：换父级，名称不变。
+ *
+ * [newParentPath] 为 null/空 表示移到根目录；不能移动到自己或自己的子树下面。
+ */
+fun AppViewModel.moveFolder(folder: Folder, newParentPath: String?) {
+    val normalized = newParentPath?.let { Folder.normalize(it) }
+    if (newParentPath != null && normalized == null) {
+        announce("目标收藏夹路径无效")
+        return
+    }
+    if (normalized != null &&
+        (normalized == folder.path || normalized.startsWith("${folder.path}/"))
+    ) {
+        announce("不能移动到自己的子收藏夹里")
+        return
+    }
+    relocateFolder(
+        folder = folder,
+        newParentPath = normalized ?: "",
+        newName = folder.name,
+    )
+}
+
+/**
+ * 子树整体换路径：旧记录打墓碑（让其他设备知道旧路径没了），新路径全量重建，
+ * 成员书签的 collections 同步改写前缀。
+ *
+ * 重命名和移动共用这一条路径，区别只在 [newParentPath]。
+ */
+private fun AppViewModel.relocateFolder(
+    folder: Folder,
+    newParentPath: String,
+    newName: String,
+) {
     viewModelScope.launch {
-        val parent = folder.path.substringBeforeLast('/', missingDelimiterValue = "")
-        val newPath = if (parent.isEmpty()) clean else "$parent/$clean"
+        val parent = newParentPath.trim().trim('/')
+        if (parent.isNotEmpty()) ensureFolderChain(parent)
+        val newPath = if (parent.isEmpty()) newName else "$parent/$newName"
         if (newPath == folder.path) return@launch
+
+        // 目标位置已经有同名收藏夹：合并会丢 created_at / 成员语义，直接拒绝。
+        val collision = container.store.folder(Folder.idOf(newPath))
+        if (collision != null && !collision.deleted && collision.id != folder.id) {
+            announce("目标位置已有收藏夹「$newPath」")
+            return@launch
+        }
 
         val affected = container.store.allFolders().filter {
             !it.deleted && (it.id == folder.id || it.path.startsWith("${folder.path}/"))
@@ -118,7 +167,13 @@ fun AppViewModel.renameFolder(folder: Folder, newName: String) {
             }
         }.filterNotNull().distinctBy { it.id }
         container.store.upsertAll(rewritten, dirty = true)
-        announce("已重命名为「$newPath」")
+        announce(
+            if (newParentPath == folder.path.substringBeforeLast('/', missingDelimiterValue = "")) {
+                "已重命名为「$newPath」"
+            } else {
+                "已移动到「$newPath」"
+            },
+        )
         reload()
         schedulePush()
     }
@@ -126,19 +181,5 @@ fun AppViewModel.renameFolder(folder: Folder, newName: String) {
 
 /** 按 [path] 逐级确保收藏夹存在（含所有父级），缺失的建为 dirty。 */
 internal suspend fun AppViewModel.ensureFolderChain(path: String) {
-    var cumulative = ""
-    for (segment in path.split('/')) {
-        cumulative = if (cumulative.isEmpty()) segment else "$cumulative/$segment"
-        val id = Folder.idOf(cumulative)
-        val existing = container.store.folder(id)
-        if (existing == null || existing.deleted) {
-            container.store.upsertFolder(
-                Folder.create(
-                    path = cumulative,
-                    createdAt = existing?.createdAt ?: Item.nowIso(),
-                ),
-                dirty = true,
-            )
-        }
-    }
+    container.store.ensureFolderChain(path)
 }

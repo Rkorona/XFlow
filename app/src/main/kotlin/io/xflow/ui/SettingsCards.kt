@@ -39,7 +39,12 @@ import androidx.compose.ui.unit.dp
  * 导入 / 导出卡片：浏览器通用的 Netscape 书签 HTML。
  */
 @Composable
-internal fun ImportExportCard(onExport: () -> Unit, onImport: (Array<String>) -> Unit) {
+internal fun ImportExportCard(
+    onExport: () -> Unit,
+    onImport: (Array<String>) -> Unit,
+    onExportJson: () -> Unit,
+    onImportJson: (Array<String>) -> Unit,
+) {
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -50,8 +55,8 @@ internal fun ImportExportCard(onExport: () -> Unit, onImport: (Array<String>) ->
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "导出为浏览器通用的 Netscape 书签 HTML，可导入 Chrome / Firefox / Safari。" +
-                    "导入时按 URL 自动去重，收藏夹层级会重建。",
+                text = "HTML 给浏览器用（Chrome / Firefox / Safari）；JSON 是完整备份，" +
+                    "保留未知字段、墓碑和收藏夹，换机或从仓库重建时用。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -90,6 +95,37 @@ internal fun ImportExportCard(onExport: () -> Unit, onImport: (Array<String>) ->
                     Text("导入 HTML")
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onExportJson,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        Icons.Default.Upload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("导出 JSON")
+                }
+                OutlinedButton(
+                    onClick = { onImportJson(arrayOf("application/json", "text/plain")) },
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("导入 JSON")
+                }
+            }
         }
     }
 }
@@ -98,6 +134,8 @@ internal fun ImportExportCard(onExport: () -> Unit, onImport: (Array<String>) ->
 @Composable
 internal fun SyncStatusCard(
     draft: SettingsDraft,
+    statusLine: String,
+    lastError: String?,
     isTokenSaved: () -> Boolean,
     isSyncing: () -> Boolean,
     onSaveAndSync: () -> Unit,
@@ -107,7 +145,6 @@ internal fun SyncStatusCard(
     // 卡片自己读 draft / syncing：输入或同步状态变化时只重组这一张卡片
     val owner = draft.owner.value
     val repo = draft.repo.value
-    val branch = draft.branch.value
     val hasToken = isTokenSaved() || draft.token.value.isNotBlank()
     val syncing = isSyncing()
     val configured = owner.isNotBlank() && repo.isNotBlank() && hasToken
@@ -166,19 +203,27 @@ internal fun SyncStatusCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (configured) {
-                            "分支 ${branch.ifBlank { "main" }} · 已就绪"
-                        } else {
-                            "请填写仓库信息与 GitHub PAT"
-                        },
+                        text = if (configured) statusLine else "请填写仓库信息与 GitHub PAT",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (configured) {
                             MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+
+            if (configured && lastError != null) {
+                Text(
+                    text = lastError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
             Row(

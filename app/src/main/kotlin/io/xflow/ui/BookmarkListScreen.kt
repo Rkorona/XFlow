@@ -25,12 +25,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -60,6 +62,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /** XFlow 主首页：搜索与快速访问优先，最近收录作为视觉入口，书签列表保持紧凑。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BookmarkListScreen(
     vm: AppViewModel,
@@ -73,14 +76,22 @@ internal fun BookmarkListScreen(
     val allItems by vm.items.collectAsStateWithLifecycle()
     val collections by vm.collections.collectAsStateWithLifecycle()
     val tags by vm.tags.collectAsStateWithLifecycle()
+    val folders by vm.folders.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
     val syncing by vm.syncing.collectAsStateWithLifecycle()
     val owner by vm.githubOwner.collectAsStateWithLifecycle()
     val deletedCount by vm.deletedCount.collectAsStateWithLifecycle()
+    val pending by vm.pendingChanges.collectAsStateWithLifecycle()
+    val lastSync by vm.lastSync.collectAsStateWithLifecycle()
+    val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
+    val totalCount by vm.totalCount.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
     var tagDialog by remember { mutableStateOf(false) }
     var collectionDialog by remember { mutableStateOf(false) }
+    var moveDialog by remember { mutableStateOf(false) }
+    var removeTagDialog by remember { mutableStateOf(false) }
+    var removeCollectionDialog by remember { mutableStateOf(false) }
     // 排序/布局/分页数是用户的选择，住在 ViewModel 里（AnimatedContent 会销毁离场
     // 页面，rememberSaveable 在这个导航方式下不会恢复），进详情再回来不丢。
     val sortMode by vm.homeSortMode.collectAsStateWithLifecycle()
@@ -89,13 +100,30 @@ internal fun BookmarkListScreen(
 
     val hasSelection by remember(selection) { derivedStateOf { selection.value.isNotEmpty() } }
     val selectionCount by remember(selection) { derivedStateOf { selection.value.size } }
-    val filtering = filter.query.isNotBlank() || filter.collection != null || filter.tag != null
+    val parsedQuery = remember(filter.query) { SearchQuery.parse(filter.query) }
+    val effectiveCollection = filter.collection ?: parsedQuery.folder
+    val effectiveTag = filter.tag ?: parsedQuery.tag
+    val filtering = !parsedQuery.isEmpty || filter.collection != null || filter.tag != null
+    val configured = vm.settings.isConfigured
+    val syncLabel = when {
+        !configured -> "本地"
+        syncing -> "同步中"
+        pending > 0 -> "待推 $pending"
+        lastSync == null -> "已连接"
+        lastSync?.ok == false -> "同步失败"
+        else -> relativeTime(lastSync?.at).ifBlank { "已同步" }
+    }
+    val syncFailed = configured && lastSync?.ok == false
+    val onSyncClick: () -> Unit = remember(configured, onOpenSettings) {
+        { if (configured) vm.syncNow() else onOpenSettings() }
+    }
 
     // Store.queryForUi 默认按收藏时间倒序；只有用户明确切换排序时才创建副本。
     val displayedItems = remember(allItems, sortMode) {
         when (sortMode) {
             HomeSortMode.NEWEST -> allItems
             HomeSortMode.OLDEST -> allItems.asReversed()
+            HomeSortMode.UPDATED -> allItems.sortedByDescending { it.updatedAt }
             HomeSortMode.TITLE -> allItems.sortedBy { (it.title ?: it.url).lowercase() }
         }
     }
@@ -140,11 +168,13 @@ internal fun BookmarkListScreen(
 
     // 回调稳定化：列表滚动时，行不因为父级重组而全部失效。
     val latestOnOpen = rememberUpdatedState(onOpenItem)
+    val latestQuery = rememberUpdatedState(filter.query)
     // 多选态下点一下就是「勾上/取消」，给一次轻微触觉反馈，否则只有 1px 的勾图标变化
     val haptics = LocalHapticFeedback.current
     val onSelect: (Item) -> Unit = remember(selection, haptics) {
         { item ->
             if (selection.value.isEmpty()) {
+                vm.rememberSearch(latestQuery.value)
                 latestOnOpen.value(item.id)
             } else {
                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -153,15 +183,22 @@ internal fun BookmarkListScreen(
         }
     }
     val onLongSelect: (Item) -> Unit = remember(selection) { { item -> selection.add(item.id) } }
-    fun selectedItems() = allItems.filter { selection.contains(it.id) }
+    fun selectedItems() = displayedItems.filter { selection.contains(it.id) }
+    val allSelected = displayedItems.isNotEmpty() && selectionCount == displayedItems.size
 
     if (hasSelection) BackHandler { selection.clear() }
+    LaunchedEffect(filter.query, filter.collection, filter.tag) { selection.clear() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
+        PullToRefreshBox(
+            isRefreshing = syncing,
+            onRefresh = onSyncClick,
+            modifier = Modifier.fillMaxSize(),
+        ) {
         LazyColumn(
             // 滚动位置住在 ViewModel 里：页面被 AnimatedContent 销毁重建时不能丢，
             // 否则从详情页返回会回到列表顶部。
@@ -174,14 +211,23 @@ internal fun BookmarkListScreen(
             item(key = "brand_header") {
                 DashboardBrandHeader(
                     syncing = syncing,
-                    configured = vm.settings.isConfigured,
+                    configured = configured,
+                    syncLabel = syncLabel,
+                    syncFailed = syncFailed,
+                    onSyncClick = onSyncClick,
                 ) {
                     GitHubProfileButton(owner = owner, onClick = onOpenSettings)
                 }
             }
 
             item(key = "intro") {
-                DashboardIntro(total = allItems.size)
+                DashboardIntro(total = totalCount)
+            }
+
+            if (!configured) {
+                item(key = "setup_banner") {
+                    DashboardSetupBanner(onConfigure = onOpenSettings)
+                }
             }
 
             item(key = "search") {
@@ -192,22 +238,47 @@ internal fun BookmarkListScreen(
                 )
             }
 
+            item(key = "state_filters") {
+                DashboardStateFilters(
+                    favorite = parsedQuery.favorite,
+                    unread = parsedQuery.readState == false,
+                    broken = parsedQuery.broken,
+                    onToggleFavorite = {
+                        vm.setQuery(toggleQueryToken(filter.query, "is:favorite"))
+                    },
+                    onToggleUnread = {
+                        vm.setQuery(toggleQueryToken(filter.query, "is:unread"))
+                    },
+                    onToggleBroken = {
+                        vm.setQuery(toggleQueryToken(filter.query, "is:broken"))
+                    },
+                )
+            }
+
+            if (filter.query.isBlank() && filter.collection == null && filter.tag == null &&
+                recentSearches.isNotEmpty()
+            ) {
+                item(key = "recent_searches") {
+                    DashboardRecentSearches(
+                        searches = recentSearches,
+                        onPick = { vm.setQuery(it) },
+                        onClear = vm::clearRecentSearches,
+                    )
+                }
+            }
+
             item(key = "stats") {
                 DashboardStats(
-                    bookmarkCount = allItems.size,
+                    bookmarkCount = totalCount,
                     folderCount = collections.size,
-                    syncLabel = when {
-                        syncing -> "同步中"
-                        vm.settings.isConfigured -> "已连接"
-                        else -> "本地"
-                    },
+                    syncLabel = syncLabel,
                     onAll = {
                         vm.setQuery("")
                         vm.setCollection(null)
                         vm.setTag(null)
                     },
                     onCollections = onOpenCollections,
-                    onSync = onOpenSettings,
+                    onSync = onSyncClick,
                 )
             }
 
@@ -229,9 +300,9 @@ internal fun BookmarkListScreen(
             }
             item(key = "quick_access_folders") {
                 DashboardFolderStrip(
-                    total = allItems.size,
+                    total = totalCount,
                     collections = collections,
-                    filter = filter,
+                    filter = filter.copy(collection = effectiveCollection, tag = effectiveTag),
                     onAll = {
                         vm.setCollection(null)
                         vm.setTag(null)
@@ -254,12 +325,18 @@ internal fun BookmarkListScreen(
 
             // filter is collected from StateFlow; cache delegated properties before null checks
             // so Kotlin can safely smart-cast the stable local values.
-            val selectedCollection = filter.collection
-            val selectedTag = filter.tag
             val listTitle = when {
-                filter.query.isNotBlank() -> "搜索结果"
-                selectedCollection != null -> selectedCollection.substringAfterLast('/')
-                selectedTag != null -> "#$selectedTag"
+                parsedQuery.text.isNotBlank() -> "搜索结果"
+                parsedQuery.favorite -> "收藏"
+                parsedQuery.readState == false -> "未读"
+                parsedQuery.readState == true -> "已读"
+                parsedQuery.highlighted -> "有高亮"
+                parsedQuery.broken -> "失效链接"
+                parsedQuery.untagged -> "未打标签"
+                effectiveCollection != null && effectiveTag != null ->
+                    "${effectiveCollection.substringAfterLast('/')} · #$effectiveTag"
+                effectiveCollection != null -> effectiveCollection.substringAfterLast('/')
+                effectiveTag != null -> "#$effectiveTag"
                 else -> "全部书签"
             }
             item(key = "list_heading") {
@@ -278,7 +355,10 @@ internal fun BookmarkListScreen(
                     // 搜到 0 条 / 清空搜索时，空态和其它行一样淡入淡出，不再硬切。
                     EmptyState(
                         query = filter.query,
-                        hasFilter = filter.collection != null || filter.tag != null,
+                        hasFilter = effectiveCollection != null || effectiveTag != null ||
+                            parsedQuery.site != null || parsedQuery.untagged ||
+                            parsedQuery.favorite || parsedQuery.readState != null ||
+                            parsedQuery.highlighted || parsedQuery.broken,
                         modifier = Modifier.animateItem(
                             fadeInSpec = itemEnter,
                             placementSpec = itemPlacement,
@@ -298,6 +378,7 @@ internal fun BookmarkListScreen(
                         selection = selection,
                         onClick = onSelect,
                         onLongClick = onLongSelect,
+                        highlight = parsedQuery.text.takeIf { it.isNotBlank() },
                         modifier = Modifier
                             .animateItem(
                                 fadeInSpec = itemEnter,
@@ -335,6 +416,7 @@ internal fun BookmarkListScreen(
                                 selection = selection,
                                 onClick = onSelect,
                                 onLongClick = onLongSelect,
+                                highlight = parsedQuery.text.takeIf { it.isNotBlank() },
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                             )
                         }
@@ -352,6 +434,7 @@ internal fun BookmarkListScreen(
                 }
             }
         }
+        }
 
         // 多选时显示批量工具栏；底部导航在根布局中自动让位。
         AnimatedVisibility(
@@ -366,8 +449,13 @@ internal fun BookmarkListScreen(
         ) {
             SelectionFloatingToolbar(
                 count = selectionCount,
+                allSelected = allSelected,
+                onSelectAll = { selection.setAll(displayedItems.map { it.id }) },
                 onTag = { tagDialog = true },
                 onCollection = { collectionDialog = true },
+                onMove = { moveDialog = true },
+                onRemoveTag = { removeTagDialog = true },
+                onRemoveCollection = { removeCollectionDialog = true },
                 onDelete = {
                     vm.deleteWithUndo(selectedItems())
                     selection.clear()
@@ -380,9 +468,9 @@ internal fun BookmarkListScreen(
     if (showAddDialog) {
         AddBookmarkSheet(
             onDismiss = { showAddDialog = false },
-            onSave = { url, title ->
+            onSave = { url, title, tags, collection ->
                 showAddDialog = false
-                vm.addUrl(url, title)
+                vm.addUrl(url, title, collection = collection, tags = tags)
             },
         )
     }
@@ -394,20 +482,70 @@ internal fun BookmarkListScreen(
             onConfirm = { picked ->
                 tagDialog = false
                 val targets = selectedItems()
-                picked.forEach { vm.addTagTo(targets, it) }
+                vm.addTagsTo(targets, picked)
                 selection.clear()
             },
         )
     }
 
     if (collectionDialog) {
-        val folders by vm.folders.collectAsStateWithLifecycle()
         FolderPickerSheet(
             folders = folders,
             onDismiss = { collectionDialog = false },
             onConfirm = { path ->
                 collectionDialog = false
                 vm.setCollectionFor(selectedItems(), path)
+                selection.clear()
+            },
+        )
+    }
+
+    if (moveDialog) {
+        val targets = selectedItems()
+        FolderPickerSheet(
+            folders = folders,
+            title = "移动到收藏夹",
+            supportingText = "选中的 ${targets.size} 条书签会从原收藏夹移到目标位置。",
+            confirmLabel = "移动",
+            allowRoot = true,
+            onDismiss = { moveDialog = false },
+            onConfirm = { path ->
+                moveDialog = false
+                vm.moveToCollection(targets, path.ifBlank { null })
+                selection.clear()
+            },
+        )
+    }
+
+    if (removeTagDialog) {
+        val targets = selectedItems()
+        TagPickerSheet(
+            allTags = targets.flatMap { it.tags }.distinct().sorted(),
+            title = "移除标签",
+            supportingText = "从选中的 ${targets.size} 条书签移除标签。",
+            confirmVerb = "移除",
+            allowCreate = false,
+            onDismiss = { removeTagDialog = false },
+            onConfirm = { picked ->
+                removeTagDialog = false
+                vm.removeTagsFrom(targets, picked)
+                selection.clear()
+            },
+        )
+    }
+
+    if (removeCollectionDialog) {
+        val targets = selectedItems()
+        val present = targets.flatMap { it.collections }.toSet()
+        FolderPickerSheet(
+            folders = folders.filter { it.path in present },
+            title = "移出收藏夹",
+            supportingText = "从选中的 ${targets.size} 条书签移出所选收藏夹。",
+            confirmLabel = "移出",
+            onDismiss = { removeCollectionDialog = false },
+            onConfirm = { path ->
+                removeCollectionDialog = false
+                vm.removeCollectionFrom(targets, path)
                 selection.clear()
             },
         )

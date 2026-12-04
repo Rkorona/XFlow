@@ -93,6 +93,10 @@ internal fun TagPickerSheet(
     allTags: List<String>,
     onDismiss: () -> Unit,
     onConfirm: (List<String>) -> Unit,
+    title: String = "添加标签",
+    supportingText: String = "选择已有标签，或创建新标签整理选中的书签。",
+    confirmVerb: String = "添加",
+    allowCreate: Boolean = true,
 ) {
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var search by remember { mutableStateOf("") }
@@ -101,12 +105,12 @@ internal fun TagPickerSheet(
     val visibleTags = allTags.distinct().sorted().filter {
         search.isBlank() || it.contains(search.trim(), ignoreCase = true)
     }
-    val pending = picked + splitList(newTags)
+    val pending = if (allowCreate) picked + splitList(newTags) else picked
 
     XFlowModalSheet(
-        title = "添加标签",
-        supportingText = "选择已有标签，或创建新标签整理选中的书签。",
-        confirmLabel = "添加 ${pending.size} 个",
+        title = title,
+        supportingText = supportingText,
+        confirmLabel = "$confirmVerb ${pending.size} 个",
         confirmEnabled = pending.isNotEmpty(),
         onDismiss = onDismiss,
         onConfirm = { onConfirm(pending.toList()) },
@@ -154,19 +158,25 @@ internal fun TagPickerSheet(
             Spacer(Modifier.height(16.dp))
         }
 
-        OutlinedTextField(
-            value = newTags,
-            onValueChange = { newTags = it },
-            label = { Text("新建标签") },
-            placeholder = { Text("多个标签用逗号分隔") },
-            singleLine = true,
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (allowCreate) {
+            OutlinedTextField(
+                value = newTags,
+                onValueChange = { newTags = it },
+                label = { Text("新建标签") },
+                placeholder = { Text("多个标签用逗号分隔") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         if (pending.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "将为所选书签添加 ${pending.size} 个标签",
+                text = if (allowCreate) {
+                    "将为所选书签添加 ${pending.size} 个标签"
+                } else {
+                    "将从所选书签移除 ${pending.size} 个标签"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -180,6 +190,11 @@ internal fun FolderPickerSheet(
     folders: List<Folder>,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    title: String = "加入收藏夹",
+    supportingText: String = "选择已有收藏夹，或输入新路径；使用 / 创建层级。",
+    confirmLabel: String = "加入收藏夹",
+    allowRoot: Boolean = false,
+    rootLabel: String = "根目录（移出所有收藏夹）",
 ) {
     var value by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
@@ -188,10 +203,10 @@ internal fun FolderPickerSheet(
     }
 
     XFlowModalSheet(
-        title = "加入收藏夹",
-        supportingText = "选择已有收藏夹，或输入新路径；使用 / 创建层级。",
-        confirmLabel = "加入收藏夹",
-        confirmEnabled = value.isNotBlank(),
+        title = title,
+        supportingText = supportingText,
+        confirmLabel = confirmLabel,
+        confirmEnabled = allowRoot || value.isNotBlank(),
         onDismiss = onDismiss,
         onConfirm = { onConfirm(value.trim()) },
     ) {
@@ -204,6 +219,15 @@ internal fun FolderPickerSheet(
             shape = MaterialTheme.shapes.large,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (allowRoot) {
+            Spacer(Modifier.height(8.dp))
+            FilterChip(
+                selected = value.isBlank(),
+                onClick = { value = "" },
+                label = { Text(rootLabel) },
+                shape = CircleShape,
+            )
+        }
         if (folders.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
             Text(

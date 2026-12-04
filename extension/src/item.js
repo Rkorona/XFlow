@@ -109,7 +109,12 @@ export function mergeItem(existing, incoming, at = nowIso()) {
   merged.collections = uniqueList([...(merged.collections ?? []), ...(incoming.collections ?? [])]);
   merged.created_at = merged.created_at || incoming.created_at;
   merged.deleted = false;
-  merged.source = merged.source || incoming.source;
+  const source = merged.source || incoming.source;
+  // 兼容旧版 Android 客户端的 source bug：source 里可能是整段 raw JSON。
+  merged.source = typeof source === 'string' &&
+    (source.length > 256 || source.trimStart().startsWith('{'))
+    ? 'legacy'
+    : source;
   merged.device = incoming.device || merged.device;
   merged.extra = { ...(incoming.extra ?? {}), ...(merged.extra ?? {}) };
 

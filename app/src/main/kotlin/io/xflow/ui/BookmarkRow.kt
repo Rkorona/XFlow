@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -28,9 +30,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -75,6 +81,7 @@ internal fun BookmarkSegmentedRow(
     /** 传了就用行级订阅自己算选中态；不传（收藏夹内页）就是纯展示。 */
     selection: SelectionState? = null,
     onLongSelect: ((Item) -> Unit)? = null,
+    highlight: String? = null,
 ) {
     // 行级派生状态：选中集合变了只会让「选中态真的翻了」的那几行重组
     val isSelected = if (selection != null) {
@@ -166,7 +173,7 @@ internal fun BookmarkSegmentedRow(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 item.excerpt?.takeIf { it.isNotBlank() }?.let { snippet ->
                     Text(
-                        text = snippet,
+                        text = highlighted(snippet, highlight),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -191,7 +198,7 @@ internal fun BookmarkSegmentedRow(
         },
         content = {
             Text(
-                text = item.title ?: item.url,
+                text = highlighted(item.title ?: item.url, highlight),
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -285,12 +292,18 @@ internal fun FaviconBadge(item: Item, size: Dp = 40.dp, modifier: Modifier = Mod
 @Composable
 internal fun SelectionFloatingToolbar(
     count: Int,
+    allSelected: Boolean,
+    onSelectAll: () -> Unit,
     onTag: () -> Unit,
     onCollection: () -> Unit,
+    onMove: () -> Unit,
+    onRemoveTag: () -> Unit,
+    onRemoveCollection: () -> Unit,
     onDelete: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showMore by remember { mutableStateOf(false) }
     val vibrant = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
     Surface(
         shape = CircleShape,
@@ -301,7 +314,9 @@ internal fun SelectionFloatingToolbar(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 4.dp),
         ) {
             Surface(
                 shape = CircleShape,
@@ -315,11 +330,45 @@ internal fun SelectionFloatingToolbar(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
+            IconButton(onClick = onSelectAll) {
+                Icon(
+                    Icons.Default.SelectAll,
+                    contentDescription = if (allSelected) "已全选当前结果" else "全选当前结果",
+                )
+            }
             IconButton(onClick = onTag) {
                 Icon(Icons.Default.Label, contentDescription = "加标签")
             }
             IconButton(onClick = onCollection) {
                 Icon(Icons.Default.Folder, contentDescription = "加入收藏夹")
+            }
+            Box {
+                IconButton(onClick = { showMore = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "更多批量操作")
+                }
+                DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                    DropdownMenuItem(
+                        text = { Text("移动到收藏夹…") },
+                        onClick = {
+                            showMore = false
+                            onMove()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("移出收藏夹…") },
+                        onClick = {
+                            showMore = false
+                            onRemoveCollection()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("移除标签…") },
+                        onClick = {
+                            showMore = false
+                            onRemoveTag()
+                        },
+                    )
+                }
             }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Default.Delete, contentDescription = "删除")

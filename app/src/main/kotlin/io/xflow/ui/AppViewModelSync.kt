@@ -14,11 +14,17 @@ import java.time.temporal.ChronoUnit
 
 fun AppViewModel.syncNow(announce: Boolean = true) {
     if (_syncing.value) return
+    if (!container.settings.isConfigured) {
+        if (announce) announce("还没配置仓库或 PAT")
+        return
+    }
     viewModelScope.launch {
         _syncing.value = true
         if (announce) announce("同步中…")
         val outcome = container.engine.sync()
         _syncing.value = false
+        _lastSync.value = container.settings.lastSyncRecord
+        _pendingChanges.value = container.store.pendingChangeCount()
         if (announce) {
             announce(when (outcome) {
                 is SyncEngine.Outcome.UpToDate -> "已是最新，无需同步"
@@ -74,6 +80,7 @@ fun AppViewModel.purgeDeleted(days: Int = SyncEngine.DEFAULT_PURGE_DAYS) {
             is SyncEngine.Outcome.Synced -> "已从仓库清理 ${outcome.pushed} 条已删除项"
             is SyncEngine.Outcome.Failure -> "清理失败：${outcome.message}"
         })
+        _lastSync.value = container.settings.lastSyncRecord
         reload()
     }
 }

@@ -156,3 +156,28 @@ private fun sha256Hex(s: String): String {
     }
     return sb.toString()
 }
+
+/**
+ * 按 [path] 逐级确保收藏夹存在（含所有父级），缺失的建为 dirty。
+ *
+ * 放在 data 层而不是 ViewModel：分享目标 Activity 也要用，
+ * 它没有 AppViewModel 的 `container.store` 扩展上下文。
+ */
+suspend fun Store.ensureFolderChain(path: String) {
+    var cumulative = ""
+    for (segment in path.split('/')) {
+        if (segment.isBlank()) continue
+        cumulative = if (cumulative.isEmpty()) segment else "$cumulative/$segment"
+        val id = Folder.idOf(cumulative)
+        val existing = folder(id)
+        if (existing == null || existing.deleted) {
+            upsertFolder(
+                Folder.create(
+                    path = cumulative,
+                    createdAt = existing?.createdAt ?: Item.nowIso(),
+                ),
+                dirty = true,
+            )
+        }
+    }
+}

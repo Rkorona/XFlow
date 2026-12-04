@@ -24,12 +24,46 @@ object Canonicalizer {
     )
 
     /**
+     * 把用户手工输入的常见写法修成正常 URL，再交给 [canonicalize]。
+     *
+     * 只修输入层，不改已有条目的 canonical 规则（ADR 0002 / D3 冻结）：
+     *  - `https:/github.com` / `https:github.com` → `https://github.com`
+     *  - `//github.com` → `https://github.com`
+     *  - `github.com` / `www.github.com` → `https://github.com`
+     *
+     * 尾部 `/` 不是必须的；`https://github.com` 与 `https://github.com/` 等价。
+     */
+    fun normalizeInput(raw: String): String {
+        var value = raw.trim()
+        if (value.startsWith("//")) return "https:$value"
+
+        val scheme = Regex("^(https?):", RegexOption.IGNORE_CASE).find(value)
+        if (scheme != null) {
+            val after = value.substring(scheme.range.last + 1)
+            if (after.startsWith("//")) return value
+            val rest = after.trimStart('/')
+            if (rest.isEmpty()) return value
+            return "${scheme.groupValues[1]}://$rest"
+        }
+
+        // 裸域名（必须含点，且不能是 mailto: / user@host 这类非 http 输入）。
+        if (value.contains('.') && !value.contains("://") &&
+            !value.contains(':') && !value.contains('@')
+        ) {
+            return "https://$value"
+        }
+        return value
+    }
+
+    /**
      * 归一化 URL。抛 [IllegalArgumentException] 表示输入不是绝对 URL。
      */
     fun canonicalize(raw: String): String {
         val url = raw.trim()
         val schemeMatch = SCHEME_AUTHORITY.find(url)
-            ?: throw IllegalArgumentException("not an absolute url: $raw")
+            ?: throw IllegalArgumentException(
+                "网址格式不对：需要以 http:// 或 https:// 开头（例如 https://github.com）",
+            )
         val scheme = schemeMatch.groupValues[1].lowercase()
         var rest = url.substring(schemeMatch.range.last + 1)
 

@@ -2,6 +2,8 @@ package io.xflow.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -42,12 +44,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.filled.Close
@@ -58,6 +63,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -89,6 +95,7 @@ import io.xflow.data.Item
 internal enum class HomeSortMode(val label: String) {
     NEWEST("最新优先"),
     OLDEST("最早优先"),
+    UPDATED("最近更新"),
     TITLE("按名称排序"),
 }
 
@@ -102,6 +109,9 @@ internal enum class HomeLayoutMode {
 internal fun DashboardBrandHeader(
     syncing: Boolean,
     configured: Boolean,
+    syncLabel: String,
+    syncFailed: Boolean,
+    onSyncClick: () -> Unit,
     profile: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -138,7 +148,13 @@ internal fun DashboardBrandHeader(
         Surface(
             shape = CircleShape,
             color = colors.surfaceContainerHigh,
-            modifier = Modifier.padding(end = 8.dp),
+            modifier = Modifier
+                .padding(end = 8.dp)
+                .clip(CircleShape)
+                .clickable(
+                    onClickLabel = if (configured) "立即同步" else "打开同步设置",
+                    onClick = onSyncClick,
+                ),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -152,23 +168,66 @@ internal fun DashboardBrandHeader(
                         .background(
                             when {
                                 syncing -> colors.tertiary
-                                configured -> Color(0xFF2D9D78)
-                                else -> colors.outline
+                                !configured -> colors.outline
+                                syncFailed -> colors.error
+                                else -> Color(0xFF2D9D78)
                             },
                         ),
                 )
                 Text(
-                    text = when {
-                        syncing -> "同步中"
-                        configured -> "已连接"
-                        else -> "本地模式"
-                    },
+                    text = syncLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
             }
         }
         profile()
+    }
+}
+
+/**
+ * 未配置仓库时的首页提示。
+ *
+ * 之前首页只有一个「本地模式」小点：新用户不知道书签没有跨设备、也不知道去哪配置。
+ * 这里把「现在只在本机 / 会失去什么 / 去哪配」一次说清楚。
+ */
+@Composable
+internal fun DashboardSetupBanner(onConfigure: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = colors.tertiaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp, vertical = 5.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.CloudOff,
+                contentDescription = null,
+                tint = colors.onTertiaryContainer,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "还没连接 GitHub",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onTertiaryContainer,
+                )
+                Text(
+                    text = "书签现在只存在这台设备；配置私有仓库后才能跨设备同步、换机恢复。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onTertiaryContainer.copy(alpha = 0.82f),
+                )
+            }
+            TextButton(onClick = onConfigure) {
+                Text("去配置", color = colors.onTertiaryContainer)
+            }
+        }
     }
 }
 
@@ -209,6 +268,91 @@ internal fun DashboardIntro(total: Int) {
                 text = "好内容，随时重新发现",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 最近搜索：只在本机存，点一下重新填入查询。 */
+/** 首页快捷状态筛选：收藏 / 未读。 */
+@Composable
+internal fun DashboardStateFilters(
+    favorite: Boolean,
+    unread: Boolean,
+    broken: Boolean,
+    onToggleFavorite: () -> Unit,
+    onToggleUnread: () -> Unit,
+    onToggleBroken: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 22.dp, end = 22.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = favorite,
+            onClick = onToggleFavorite,
+            label = { Text("收藏") },
+        )
+        FilterChip(
+            selected = unread,
+            onClick = onToggleUnread,
+            label = { Text("未读") },
+        )
+        FilterChip(
+            selected = broken,
+            onClick = onToggleBroken,
+            label = { Text("失效") },
+        )
+    }
+}
+
+@Composable
+internal fun DashboardRecentSearches(
+    searches: List<String>,
+    onPick: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 22.dp, end = 14.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "最近",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            searches.forEach { search ->
+                FilterChip(
+                    selected = false,
+                    onClick = { onPick(search) },
+                    label = {
+                        Text(
+                            text = search,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+        }
+        IconButton(onClick = onClear) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "清空最近搜索",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -263,7 +407,7 @@ internal fun DashboardSearchRow(
                         Box {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = "搜索标题、网址或标签…",
+                                    text = "搜索；支持 #标签 site: folder:",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.onSurfaceVariant.copy(alpha = 0.68f),
                                     maxLines = 1,
@@ -862,6 +1006,7 @@ internal fun DashboardBookmarkRow(
     selection: SelectionState,
     onClick: (Item) -> Unit,
     onLongClick: (Item) -> Unit,
+    highlight: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val selected by selection.containsAsState(item.id)
@@ -904,15 +1049,34 @@ internal fun DashboardBookmarkRow(
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = item.host,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (item.state.isFavorite) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = "已收藏",
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                if (item.linkHealth == io.xflow.data.meta.LinkHealth.BROKEN.code) {
+                    Icon(
+                        imageVector = Icons.Default.LinkOff,
+                        contentDescription = "链接可能失效",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
             Text(
-                text = item.host,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = item.title ?: item.url,
+                text = highlighted(item.title ?: item.url, highlight),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -924,7 +1088,7 @@ internal fun DashboardBookmarkRow(
             )
             item.excerpt?.takeIf { it.isNotBlank() }?.let { excerpt ->
                 Text(
-                    text = excerpt,
+                    text = highlighted(excerpt, highlight),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
@@ -960,6 +1124,7 @@ internal fun DashboardBookmarkGridCard(
     selection: SelectionState,
     onClick: (Item) -> Unit,
     onLongClick: (Item) -> Unit,
+    highlight: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val selected by selection.containsAsState(item.id)
@@ -1041,7 +1206,7 @@ internal fun DashboardBookmarkGridCard(
             }
         }
         Text(
-            text = item.title ?: item.url,
+            text = highlighted(item.title ?: item.url, highlight),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
@@ -1084,10 +1249,14 @@ internal fun DashboardBookmarkGridCard(
 @Composable
 internal fun AddBookmarkSheet(
     onDismiss: () -> Unit,
-    onSave: (url: String, title: String?) -> Unit,
+    onSave: (url: String, title: String?, tags: List<String>, collection: String?) -> Unit,
+    initialCollection: String? = null,
+    initialTags: List<String> = emptyList(),
 ) {
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
+    var tags by remember { mutableStateOf(initialTags.joinToString(", ")) }
+    var collection by remember { mutableStateOf(initialCollection.orEmpty()) }
 
     XFlowModalSheet(
         title = "添加网页收藏",
@@ -1095,7 +1264,14 @@ internal fun AddBookmarkSheet(
         confirmLabel = "保存收藏",
         confirmEnabled = url.isNotBlank(),
         onDismiss = onDismiss,
-        onConfirm = { onSave(url.trim(), title.trim().ifBlank { null }) },
+        onConfirm = {
+            onSave(
+                url.trim(),
+                title.trim().ifBlank { null },
+                splitList(tags),
+                collection.trim().ifBlank { null },
+            )
+        },
     ) {
         OutlinedTextField(
             value = url,
@@ -1114,6 +1290,26 @@ internal fun AddBookmarkSheet(
             singleLine = true,
             label = { Text("名称（可选）") },
             placeholder = { Text("留空则自动获取网页标题") },
+            shape = MaterialTheme.shapes.large,
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = tags,
+            onValueChange = { tags = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("标签（可选）") },
+            placeholder = { Text("用逗号分隔，例如：设计, 灵感") },
+            shape = MaterialTheme.shapes.large,
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = collection,
+            onValueChange = { collection = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("收藏夹（可选）") },
+            placeholder = { Text("例如：工作/前端") },
             shape = MaterialTheme.shapes.large,
         )
     }

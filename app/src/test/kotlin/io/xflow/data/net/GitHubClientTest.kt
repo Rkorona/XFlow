@@ -215,9 +215,13 @@ class GitHubClientTest {
             ]}
             """.trimIndent(),
         )
-        val entries = client.getTree("tree-sha")
-        assertEquals(2, entries.size)
-        assertEquals(listOf("items/3f/3fa8c1d2e4b5.json", "meta.json"), entries.map { it.path })
+        val snapshot = client.getTree("tree-sha")
+        assertEquals(2, snapshot.entries.size)
+        assertEquals(
+            listOf("items/3f/3fa8c1d2e4b5.json", "meta.json"),
+            snapshot.entries.map { it.path },
+        )
+        assertFalse("普通 tree 不能被误判为截断", snapshot.truncated)
         assertEquals("/repos/me/xflow-data/git/trees/tree-sha?recursive=1", server.takeRequest().path)
     }
 
@@ -228,6 +232,109 @@ class GitHubClientTest {
         assertFalse(GitHubClient.isItemPath("meta.json"))
         assertFalse(GitHubClient.isItemPath("items/3f/not-a-hex-id.json"))
         assertFalse(GitHubClient.isItemPath("items/3f/3fa8c1d2e4b5.json.bak"))
+    }
+
+    @Test
+    fun `truncated tree is surfaced so sync can skip deletion`() {
+        enqueueJson(
+            """{"truncated":true,"tree":[{"path":"items/3f/3fa8c1d2e4b5.json","sha":"a","type":"blob"}]}""",
+        )
+        val snapshot = client.getTree("tree-sha")
+        assertTrue(snapshot.truncated)
+        assertEquals(1, snapshot.entries.size)
+    }
+
+    @Test
+    fun `missing branch ref returns null instead of throwing`() {
+        enqueueJson("""{"message":"Not Found"}""", code = 404)
+        assertNull(client.getRef("main"))
+        assertEquals("/repos/me/xflow-data/git/ref/heads/main", server.takeRequest().path)
+    }
+
+    @Test
+    fun `empty repository ref is treated as missing`() {
+        enqueueJson("""{"message":"Git Repository is empty."}""", code = 409)
+        assertNull(client.getRef("main"))
+    }
+
+    @Test
+    fun `createRef posts to refs endpoint`() {
+        enqueueJson("""{"ref":"refs/heads/main","object":{"sha":"base"}}""", code = 201)
+        client.createRef("main", "base-sha")
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/repos/me/xflow-data/git/refs", request.path)
+        val payload = JSONObject(request.body.readUtf8())
+        assertEquals("refs/heads/main", payload.getString("ref"))
+        assertEquals("base-sha", payload.getString("sha"))
+    }
+
+    @Test
+    fun `initial commit uses contents API with base64 and branch`() {
+        enqueueJson("""{"commit":{"sha":"first-commit"}}""", code = 201)
+        val sha = client.createInitialCommit("main", "README.md", "hello")
+
+        assertEquals("first-commit", sha)
+        val request = server.takeRequest()
+        assertEquals("PUT", request.method)
+        assertEquals("/repos/me/xflow-data/contents/README.md", request.path)
+        val payload = JSONObject(request.body.readUtf8())
+        assertEquals("main", payload.getString("branch"))
+        assertEquals(
+            "hello",
+            String(Base64.getDecoder().decode(payload.getString("content")), Charsets.UTF_8),
+        )
+    }
+
+    @Test
+    fun `rate limit exposes reset time`() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(403)
+                .setHeader("Content-Type", "application/json")
+                .setHeader("x-ratelimit-remaining", "0")
+                .setHeader("x-ratelimit-reset", "1800000000")
+                .setBody("""{"message":"API rate limit exceeded"}"""),
+        )
+        try {
+            client.getRepo()
+            fail("403 应该抛异常")
+        } catch (e: GitHubException) {
+            assertEquals(1800000000L, e.rateLimitReset)
+            assertTrue(e.message.orEmpty().contains("限流"))
+        }
+    }
+
+    @Test
+    fun `history lists commit shas newest first`() {
+        enqueueJson("""[{"sha":"c3"},{"sha":"c2"},{"sha":"c1"}]""")
+        val commits = client.getCommitsForPath("items/3f/3fa8c1d2e4b5.json", limit = 5)
+        assertEquals(listOf("c3", "c2", "c1"), commits)
+        assertEquals(
+            "/repos/me/xflow-data/commits?path=items/3f/3fa8c1d2e4b5.json&sha=main&per_page=5",
+            server.takeRequest().path,
+        )
+    }
+
+    @Test
+    fun `file at ref decodes contents API base64`() {
+        val encoded = Base64.getMimeEncoder(20, "\n".toByteArray())
+            .encodeToString("""{"title":"历史版本"}""".toByteArray(Charsets.UTF_8))
+        enqueueJson("""{"encoding":"base64","content":"${encoded.replace("\n", "\\n")}"}""")
+
+        val text = client.getFileAtRef("items/3f/3fa8c1d2e4b5.json", "old-commit")
+        assertEquals("""{"title":"历史版本"}""", text)
+        assertEquals(
+            "/repos/me/xflow-data/contents/items/3f/3fa8c1d2e4b5.json?ref=old-commit",
+            server.takeRequest().path,
+        )
+    }
+
+    @Test
+    fun `missing file at ref returns null`() {
+        enqueueJson("""{"message":"Not Found"}""", code = 404)
+        assertNull(client.getFileAtRef("items/3f/3fa8c1d2e4b5.json", "missing"))
     }
 
     @Test

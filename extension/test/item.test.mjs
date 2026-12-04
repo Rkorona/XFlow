@@ -126,3 +126,30 @@ test('a minimal tombstone from the Android client can be un-deleted', async () =
   assert.equal(item.canonical_url, live.canonical_url);
   assert.ok(changed);
 });
+
+test('mergeItem repairs a source that contains a whole JSON payload', () => {
+  const existing = {
+    schema: 1,
+    id: 'aaaaaaaaaaaa',
+    url: 'https://example.com/a',
+    canonical_url: 'https://example.com/a',
+    source: '{"id":"aaaaaaaaaaaa","source":"{\\"nested\\":true}"}',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    deleted: false,
+  };
+  const incoming = {
+    schema: 1,
+    id: 'aaaaaaaaaaaa',
+    url: 'https://example.com/a',
+    canonical_url: 'https://example.com/a',
+    source: 'ext-chrome',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    deleted: false,
+  };
+
+  const { item, changed } = mergeItem(existing, incoming, '2026-01-02T00:00:00Z');
+  assert.equal(item.source, 'legacy');
+  assert.equal(changed, true);
+});

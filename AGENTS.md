@@ -21,6 +21,11 @@ npm run build:ext                 # → dist/chrome/ 和 dist/firefox/
 python3 tools/gen_spec.py         # 重新生成 docs/spec/canonicalize-v1.{json,tsv}
 ```
 
+Gradle 脚本一律 **Kotlin DSL**（`build.gradle.kts`，含 `app/`）：不要写 `def` / `minifyEnabled false` /
+`compileSdk 37` 这类 Groovy 写法，`*.gradle` 不许再新增。release 签名靠 Gradle 属性注入，
+不落库：`./gradlew :app:assembleRelease -PRELEASE_STORE_FILE=<abs path> -PRELEASE_STORE_PASSWORD=…
+-PRELEASE_KEY_ALIAS=… -PRELEASE_KEY_PASSWORD=…`（路径建议用绝对路径，相对路径按 `app/` 解析）。
+
 ## 红线（违反会造成数据损坏，改动前必须读 ADR）
 
 1. **不要直接编辑 `docs/spec/canonicalize-v1.tsv` 来"改规则"**。它是测试夹具，

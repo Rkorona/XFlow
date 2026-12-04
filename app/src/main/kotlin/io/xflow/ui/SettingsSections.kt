@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ExpandLess
@@ -30,10 +33,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
@@ -65,6 +70,20 @@ internal fun GithubConfigSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // 第一次配置的人不该先去 README 找链接。
+            val uriHandler = LocalUriHandler.current
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { uriHandler.openUri("https://github.com/new") }) {
+                    Text("新建私有仓库 ↗")
+                }
+                TextButton(
+                    onClick = {
+                        uriHandler.openUri("https://github.com/settings/personal-access-tokens/new")
+                    },
+                ) {
+                    Text("创建 PAT ↗")
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -144,10 +163,13 @@ private fun TokenField(draft: SettingsDraft, isTokenSaved: () -> Boolean, tokenE
 internal fun MaintenanceSection(
     purgeable: Purgeable,
     onFillMissingMeta: () -> Unit,
+    onFindDuplicates: () -> Unit,
+    onCheckLinks: () -> Unit,
+    onRebuild: () -> Unit,
     onPurgeAged: () -> Unit,
     onPurgeAll: () -> Unit,
 ) {
-    val maintenanceCount = if (purgeable.total > purgeable.aged) 3 else 2
+    val maintenanceCount = if (purgeable.total > purgeable.aged) 6 else 5
     val segmentedColors = ListItemDefaults.segmentedColors(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     )
@@ -172,9 +194,59 @@ internal fun MaintenanceSection(
         )
 
         SegmentedListItem(
+            onClick = onFindDuplicates,
+            shapes = ListItemDefaults.segmentedShapes(index = 1, count = maintenanceCount),
+            colors = segmentedColors,
+            leadingContent = {
+                Icon(
+                    Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            supportingContent = {
+                Text("按 http/https、www、amp、短链等变体分组，人工确认后合并")
+            },
+            content = { Text("查找重复书签") },
+        )
+
+        SegmentedListItem(
+            onClick = onCheckLinks,
+            shapes = ListItemDefaults.segmentedShapes(index = 2, count = maintenanceCount),
+            colors = segmentedColors,
+            leadingContent = {
+                Icon(
+                    Icons.Default.LinkOff,
+                    contentDescription = null,
+                )
+            },
+            supportingContent = {
+                Text("最多检查 30 条；结果只存本机，不会写进仓库")
+            },
+            content = { Text("检查失效链接") },
+        )
+
+        SegmentedListItem(
+            onClick = onRebuild,
+            shapes = ListItemDefaults.segmentedShapes(index = 3, count = maintenanceCount),
+            colors = segmentedColors,
+            leadingContent = {
+                Icon(
+                    Icons.Default.CloudSync,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            supportingContent = {
+                Text("先推送未同步改动，再清空本地缓存并从仓库全量拉取")
+            },
+            content = { Text("从仓库重建本地") },
+        )
+
+        SegmentedListItem(
             onClick = onPurgeAged,
             enabled = purgeable.aged > 0,
-            shapes = ListItemDefaults.segmentedShapes(index = 1, count = maintenanceCount),
+            shapes = ListItemDefaults.segmentedShapes(index = 4, count = maintenanceCount),
             colors = segmentedColors,
             leadingContent = {
                 Icon(
@@ -215,7 +287,7 @@ internal fun MaintenanceSection(
         if (purgeable.total > purgeable.aged) {
             SegmentedListItem(
                 onClick = onPurgeAll,
-                shapes = ListItemDefaults.segmentedShapes(index = 2, count = maintenanceCount),
+                shapes = ListItemDefaults.segmentedShapes(index = 5, count = maintenanceCount),
                 colors = segmentedColors,
                 leadingContent = {
                     Icon(

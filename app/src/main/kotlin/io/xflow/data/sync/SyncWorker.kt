@@ -5,9 +5,7 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -17,8 +15,10 @@ import java.util.concurrent.TimeUnit
 /**
  * 后台同步。
  *
- * WorkManager 的周期任务最短 15 分钟 —— 所以"实时"这件事在后台是做不到的，
- * 前台轮询（5 分钟，条件请求 304 免费）由 ViewModel 负责。
+ * WorkManager 周期任务最短 15 分钟，所以后台做不到"实时"。
+ * 触发点只有四个：App 启动、回到前台、本地改动后 60s 防抖、这个 15 分钟周期。
+ * **没有前台轮询**（ADR D5）：不要把"条件请求 304 免费"理解成可以无限轮询，
+ * 它只用来让上面这些时机的拉取尽量便宜。
  */
 class SyncWorker(
     appContext: Context,
@@ -37,7 +37,6 @@ class SyncWorker(
 
     companion object {
         private const val PERIODIC = "xflow-sync-periodic"
-        private const val ONESHOT = "xflow-sync-oneshot"
 
         fun schedulePeriodic(context: Context) {
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
@@ -46,32 +45,6 @@ class SyncWorker(
                 PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
                     .setConstraints(networkConstraint())
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
-                    .build(),
-            )
-        }
-
-        /** 用户点"立即同步"或 App 退到后台时触发，不受 15 分钟周期限制。 */
-        fun enqueueOnce(context: Context) {
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                ONESHOT,
-                ExistingWorkPolicy.REPLACE,
-                OneTimeWorkRequestBuilder<SyncWorker>()
-                    .setConstraints(networkConstraint())
-                    .build(),
-            )
-        }
-
-        /**
-         * 带延迟的一次性同步，配合 REPLACE 策略就是“防抖”：
-         * 连续分享多条书签只会合并成一次推送（ADR D7：禁待逐条提交）。
-         */
-        fun enqueueDebounced(context: Context, delaySeconds: Long = 30L) {
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                ONESHOT,
-                ExistingWorkPolicy.REPLACE,
-                OneTimeWorkRequestBuilder<SyncWorker>()
-                    .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
-                    .setConstraints(networkConstraint())
                     .build(),
             )
         }

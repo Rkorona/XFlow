@@ -34,6 +34,11 @@ internal class SelectionState {
         if (id !in value) value = value + id
     }
 
+    /** 全选当前结果（只传可见/筛选后的 id，调用方负责）。 */
+    fun setAll(ids: Collection<String>) {
+        value = ids.toSet()
+    }
+
     fun clear() {
         if (value.isNotEmpty()) value = emptySet()
     }

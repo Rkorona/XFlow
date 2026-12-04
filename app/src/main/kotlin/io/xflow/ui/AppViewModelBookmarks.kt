@@ -12,17 +12,26 @@ import kotlinx.coroutines.launch
 
 // ------------------------------------------------------------ 本地编辑
 
-fun AppViewModel.addUrl(url: String, title: String? = null) {
+fun AppViewModel.addUrl(
+    url: String,
+    title: String? = null,
+    collection: String? = null,
+    tags: List<String> = emptyList(),
+) {
+    val folder = collection?.let { Folder.normalize(it) }
     viewModelScope.launch {
+        if (folder != null) ensureFolderChain(folder)
         val item = runCatching {
             Item.create(
                 url = url,
                 title = title,
+                tags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() },
+                collections = listOfNotNull(folder),
                 source = "manual",
                 device = container.settings.device,
             )
         }.getOrElse { error ->
-            announce(error.message ?: "无法识别的 URL")
+            announce(error.message ?: "网址格式不对")
             return@launch
         }
         val existing = container.store.get(item.id)
@@ -131,16 +140,16 @@ fun AppViewModel.refreshMetadata(item: Item, onUpdated: (Item) -> Unit = {}) {
  *  - canonical 变了 → 新建一条带原元数据的新收藏，旧条目墓碑。
  */
 fun AppViewModel.updateUrl(item: Item, newUrl: String) {
-    val trimmed = newUrl.trim()
+    val normalized = Canonicalizer.normalizeInput(newUrl)
     viewModelScope.launch {
-        val canonical = runCatching { Canonicalizer.canonicalize(trimmed) }.getOrElse {
-            announce(it.message ?: "无法识别的 URL")
+        val canonical = runCatching { Canonicalizer.canonicalize(normalized) }.getOrElse {
+            announce(it.message ?: "网址格式不对")
             return@launch
         }
         val newId = Canonicalizer.itemId(canonical)
         if (newId == item.id) {
             container.store.upsert(
-                item.copy(url = trimmed, updatedAt = Item.nowIso()),
+                item.copy(url = normalized, updatedAt = Item.nowIso()),
                 dirty = true,
             )
             announce("链接已更新")
@@ -151,14 +160,14 @@ fun AppViewModel.updateUrl(item: Item, newUrl: String) {
                 return@launch
             }
             val fresh = Item.create(
-                url = trimmed,
+                url = normalized,
                 title = item.title,
                 excerpt = item.excerpt,
                 tags = item.tags,
                 collections = item.collections,
                 source = item.source,
                 device = container.settings.device,
-            )
+            ).copy(state = item.state)
             container.store.upsert(item.withEdits(deleted = true), dirty = true)
             container.store.upsert(fresh, dirty = true)
             announce("链接已更新，元数据将重新抓取")
@@ -170,29 +179,108 @@ fun AppViewModel.updateUrl(item: Item, newUrl: String) {
     }
 }
 
-fun AppViewModel.addTagTo(items: List<Item>, tag: String) {
-    val clean = tag.trim()
+fun AppViewModel.addTagsTo(items: List<Item>, tags: List<String>) {
+    val clean = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
     if (clean.isEmpty()) return
     viewModelScope.launch {
-        val changed = items.filter { clean !in it.tags }
-            .map { it.withEdits(tags = it.tags + clean) }
-        container.store.upsertAll(changed, dirty = true)
-        reload()
-        schedulePush()
+        val before = items.filter { item ->
+            clean.any { candidate -> item.tags.none { it.equals(candidate, ignoreCase = true) } }
+        }
+        val after = before.map { item ->
+            item.withEdits(tags = (item.tags + clean).distinctBy { it.lowercase() })
+        }
+        commitBulkEdit(before, after, "已添加标签 ${clean.joinToString(" ") { "#$it" }}")
     }
 }
 
+/** 加入收藏夹（保留其它收藏夹）。 */
 fun AppViewModel.setCollectionFor(items: List<Item>, name: String) {
     val path = Folder.normalize(name) ?: return
     viewModelScope.launch {
         ensureFolderChain(path)
-        val changed = items.filter { path !in it.collections }
-            .map { it.withEdits(collections = it.collections + path) }
-        container.store.upsertAll(changed, dirty = true)
-        reload()
-        schedulePush()
+        val before = items.filter { path !in it.collections }
+        val after = before.map { it.withEdits(collections = (it.collections + path).distinct()) }
+        commitBulkEdit(before, after, "已加入收藏夹「$path」")
     }
 }
+
+/** 移动到收藏夹：替换原收藏夹；[path] 为 null 表示移出所有收藏夹。 */
+fun AppViewModel.moveToCollection(items: List<Item>, path: String?) {
+    viewModelScope.launch {
+        val normalized = path?.let { Folder.normalize(it) }
+        if (path != null && normalized == null) {
+            announce("收藏夹路径不能为空")
+            return@launch
+        }
+        if (normalized != null) ensureFolderChain(normalized)
+        val target = normalized?.let { listOf(it) } ?: emptyList()
+        val before = items.filter { it.collections != target }
+        val after = before.map { it.withEdits(collections = target) }
+        commitBulkEdit(
+            before,
+            after,
+            if (normalized == null) "已移出所有收藏夹" else "已移动到「$normalized」",
+        )
+    }
+}
+
+fun AppViewModel.removeTagFrom(items: List<Item>, tag: String) {
+    val clean = tag.trim()
+    if (clean.isEmpty()) return
+    viewModelScope.launch {
+        val before = items.filter { clean in it.tags }
+        val after = before.map { it.withEdits(tags = it.tags - clean) }
+        commitBulkEdit(before, after, "已移除标签 #$clean")
+    }
+}
+
+fun AppViewModel.removeCollectionFrom(items: List<Item>, path: String) {
+    val clean = Folder.normalize(path) ?: return
+    viewModelScope.launch {
+        val before = items.filter { clean in it.collections }
+        val after = before.map { it.withEdits(collections = it.collections - clean) }
+        commitBulkEdit(before, after, "已移出收藏夹「$clean」")
+    }
+}
+
+/**
+ * 批量编辑的统一出口：一次写库、一次刷新、一次推送，并给「撤销」。
+ *
+ * [before] 必须是**编辑前的完整快照**（列表查询不带 rawJson，写回时 Store 会从库里补），
+ * 撤销时按快照恢复内容、推进 updated_at 并重新标脏。
+ */
+private suspend fun AppViewModel.commitBulkEdit(
+    before: List<Item>,
+    after: List<Item>,
+    message: String,
+) {
+    if (after.isEmpty()) {
+        announce("没有需要修改的条目")
+        return
+    }
+    container.store.upsertAll(after, dirty = true)
+    reload()
+    schedulePush()
+    announce(
+        UiStatus(
+            text = "$message（${after.size} 条）",
+            actionLabel = "撤销",
+            onAction = { restoreSnapshots(before) },
+        ),
+    )
+}
+
+internal fun AppViewModel.restoreSnapshots(items: List<Item>) {
+    if (items.isEmpty()) return
+    viewModelScope.launch {
+        val now = Item.nowIso()
+        container.store.upsertAll(items.map { it.copy(updatedAt = now) }, dirty = true)
+        reload()
+        schedulePush()
+        announce("已撤销")
+    }
+}
+
 /**
  * 软删除 + 可撤销：Snackbar 上给一个「撤销」，点一下按**删除前的快照**恢复。
  *
@@ -228,5 +316,19 @@ private fun AppViewModel.restoreMany(items: List<Item>) {
         reload()
         reloadDeletedItems()
         schedulePush()
+    }
+}
+
+/** 一次移除多个标签；匹配大小写不敏感（与 Item.withTagReplaced 一致）。 */
+fun AppViewModel.removeTagsFrom(items: List<Item>, tags: List<String>) {
+    val clean = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+    if (clean.isEmpty()) return
+    viewModelScope.launch {
+        fun List<String>.withoutClean() = filterNot { current ->
+            clean.any { it.equals(current, ignoreCase = true) }
+        }
+        val before = items.filter { item -> item.tags.any { tag -> clean.any { it.equals(tag, true) } } }
+        val after = before.map { it.withEdits(tags = it.tags.withoutClean()) }
+        commitBulkEdit(before, after, "已移除标签 ${clean.joinToString(" ") { "#$it" }}")
     }
 }

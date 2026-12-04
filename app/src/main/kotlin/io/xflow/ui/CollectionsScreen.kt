@@ -62,6 +62,7 @@ internal fun CollectionsScreen(
     var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var menuFor by remember { mutableStateOf<Folder?>(null) }
     var renameFor by remember { mutableStateOf<Folder?>(null) }
+    var moveFor by remember { mutableStateOf<Folder?>(null) }
     var confirmDelete by remember { mutableStateOf<Folder?>(null) }
     var confirmDeleteMany by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
@@ -241,6 +242,10 @@ internal fun CollectionsScreen(
                                     menuFor = null
                                     renameFor = folder
                                 },
+                                onMove = {
+                                    menuFor = null
+                                    moveFor = folder
+                                },
                                 onDelete = {
                                     menuFor = null
                                     confirmDelete = folder
@@ -285,6 +290,25 @@ internal fun CollectionsScreen(
         )
     }
 
+    moveFor?.let { folder ->
+        val options = folders.filter {
+            it.id != folder.id && !it.path.startsWith("${folder.path}/")
+        }
+        FolderPickerSheet(
+            folders = options,
+            title = "移动收藏夹",
+            supportingText = "把「${folder.path}」连同子收藏夹移到目标位置。",
+            confirmLabel = "移动",
+            allowRoot = true,
+            rootLabel = "根目录",
+            onDismiss = { moveFor = null },
+            onConfirm = { parent ->
+                moveFor = null
+                vm.moveFolder(folder, parent.ifBlank { null })
+            },
+        )
+    }
+
     confirmDelete?.let { folder ->
         ConfirmDeleteFolderDialog(
             folder = folder,
@@ -315,6 +339,7 @@ internal fun FolderActionsMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     onRename: () -> Unit,
+    onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -322,6 +347,11 @@ internal fun FolderActionsMenu(
             text = { Text("重命名") },
             leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
             onClick = onRename,
+        )
+        DropdownMenuItem(
+            text = { Text("移动到…") },
+            leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
+            onClick = onMove,
         )
         DropdownMenuItem(
             text = { Text("删除") },

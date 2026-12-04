@@ -5,11 +5,13 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import io.xflow.data.sync.SyncStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * 本地镜像 —— ADR 0002 / D4 的仓库布局在 SQLite 里的投影。
@@ -27,7 +29,7 @@ import org.json.JSONArray
  * 支持中文分词的 trigram tokenizer 要 FTS5 + SQLite 3.34（API 31+），minSdk 29 用不上。
  * 万条量级以内三列 LIKE 扫描是毫秒级，且已经只在 120ms 防抖后跑一次。
  */
-class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION), SyncStore {
 
     private val mutex = Mutex()
 
@@ -59,7 +61,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
                 raw           TEXT NOT NULL DEFAULT '{}',
                 blob_sha      TEXT,
                 dirty         INTEGER NOT NULL DEFAULT 0,
-                meta_done     INTEGER NOT NULL DEFAULT 0
+                meta_done     INTEGER NOT NULL DEFAULT 0,
+                favorite      INTEGER NOT NULL DEFAULT 0,
+                read          INTEGER NOT NULL DEFAULT 0,
+                note          TEXT,
+                state_json    TEXT NOT NULL DEFAULT '{}',
+                link_status   INTEGER NOT NULL DEFAULT 0,
+                link_checked_at TEXT,
+                link_code     INTEGER
             )
             """.trimIndent(),
         )
@@ -83,6 +92,138 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         if (oldVersion < 3) {
             createFoldersTable(db)
         }
+        if (oldVersion < 4) {
+            repairCorruptSources(db)
+        }
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE items ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE items ADD COLUMN read INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE items ADD COLUMN note TEXT")
+            db.execSQL("ALTER TABLE items ADD COLUMN state_json TEXT NOT NULL DEFAULT '{}'")
+            backfillState(db)
+        }
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE items ADD COLUMN link_status INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE items ADD COLUMN link_checked_at TEXT")
+            db.execSQL("ALTER TABLE items ADD COLUMN link_code INTEGER")
+        }
+    }
+
+    /** 本地链接检查结果：不改 updated_at、不标 dirty、不产生 commit。 */
+    suspend fun setLinkHealth(id: String, health: Int, code: Int?, checkedAt: String) = write { db ->
+        db.update(
+            TABLE_ITEMS,
+            ContentValues().apply {
+                put("link_status", health)
+                put("link_checked_at", checkedAt)
+                put("link_code", code)
+            },
+            "id = ?",
+            arrayOf(id),
+        )
+    }
+
+    /**
+     * 从 raw 回填状态列。先把小行一次读出来，超 1MB 的行再分片读，
+     * 避免再次踩 CursorWindow 的单行上限。
+     */
+    private fun backfillState(db: SQLiteDatabase) {
+        val small = mutableListOf<Pair<String, String>>()
+        db.rawQuery(
+            "SELECT id, raw FROM items WHERE length(raw) <= $RAW_CHUNK_CHARS",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) small += c.getString(0) to c.getString(1)
+        }
+        val large = mutableListOf<Pair<String, Int>>()
+        db.rawQuery(
+            "SELECT id, length(raw) FROM items WHERE length(raw) > $RAW_CHUNK_CHARS",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) large += c.getString(0) to c.getInt(1)
+        }
+        small.forEach { (id, raw) -> writeStateColumns(db, id, raw) }
+        large.forEach { (id, length) ->
+            readRawInChunks(db, id, length)?.let { writeStateColumns(db, id, it) }
+        }
+    }
+
+    private fun writeStateColumns(db: SQLiteDatabase, id: String, raw: String) {
+        val item = runCatching { Item.fromJson(raw) }.getOrNull() ?: return
+        db.update(
+            TABLE_ITEMS,
+            ContentValues().apply {
+                put("favorite", if (item.state.isFavorite) 1 else 0)
+                put("read", if (item.state.isRead) 1 else 0)
+                put("note", item.state.noteText)
+                put("state_json", item.state.toJson().toString())
+                // 迁移出的状态（尤其 extra.highlight）要推一次，否则 304 时永远不会上云。
+                if (!item.state.isEmpty) put("dirty", 1)
+            },
+            "id = ?",
+            arrayOf(id),
+        )
+    }
+
+    /**
+     * 旧版 `Item.toJson` 把整段 raw JSON 写进了 source，每次编辑再嵌套一层。
+     * 这里把已经膨胀的 raw 就地修掉，并标脏让下一次同步把远端也修好。
+     */
+    private fun repairCorruptSources(db: SQLiteDatabase) {
+        // 绝对不能 SELECT raw：单行超过 CursorWindow（约 2MB）会抛
+        // SQLiteBlobTooBigException，App 直接打不开。只查长度，再分片 substr 读。
+        val rows = mutableListOf<Pair<String, Int>>()
+        db.rawQuery(
+            "SELECT id, length(raw) FROM items " +
+                "WHERE raw LIKE '%\"source\": \"{%' " +
+                "OR raw LIKE '%\"source\":\"{%' " +
+                "OR length(raw) > 262144",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val length = c.getInt(1)
+                if (length > 0) rows += c.getString(0) to length
+            }
+        }
+        if (rows.isEmpty()) return
+        val now = Item.nowIso()
+        for ((id, length) in rows) {
+            val raw = readRawInChunks(db, id, length) ?: continue
+            val parsed = runCatching { Item.fromJson(raw) }.getOrNull() ?: continue
+            if (!parsed.sourceRepaired) continue
+            val repaired = parsed.copy(updatedAt = now)
+            db.update(
+                TABLE_ITEMS,
+                ContentValues().apply {
+                    put("source", repaired.source)
+                    put("raw", repaired.toJson())
+                    put("updated_at", now)
+                    put("dirty", 1)
+                },
+                "id = ?",
+                arrayOf(id),
+            )
+        }
+    }
+
+    /**
+     * 分片读 TEXT。SQLite 的 `substr` 按字符计数，这里用固定窗口推进，
+     * 每片 256K 字符，远低于 CursorWindow 上限。
+     */
+    private fun readRawInChunks(db: SQLiteDatabase, id: String, length: Int): String? {
+        if (length > MAX_REPAIR_RAW_CHARS) return null
+        val sb = StringBuilder(length)
+        var offset = 1
+        while (offset <= length) {
+            val chunk = db.rawQuery(
+                "SELECT substr(raw, ?, ?) FROM items WHERE id = ?",
+                arrayOf(offset.toString(), RAW_CHUNK_CHARS.toString(), id),
+            ).use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: return null
+            if (chunk.isEmpty()) return null
+            sb.append(chunk)
+            offset += RAW_CHUNK_CHARS
+        }
+        return sb.toString()
     }
 
     private fun createFoldersTable(db: SQLiteDatabase) {
@@ -102,7 +243,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
 
     // ---------------------------------------------------------------- 读写
 
-    suspend fun upsert(item: Item, dirty: Boolean, blobSha: String? = null) = write { db ->
+    override suspend fun upsert(item: Item, dirty: Boolean, blobSha: String?) = write { db ->
         val baseRaw = item.rawForWrite(db)
         db.insertWithOnConflict(
             TABLE_ITEMS, null, item.toValues(dirty, blobSha, baseRaw), SQLiteDatabase.CONFLICT_REPLACE,
@@ -137,8 +278,16 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         search: String? = null,
         collection: String? = null,
         tag: String? = null,
+        site: String? = null,
+        untagged: Boolean = false,
+        favorite: Boolean = false,
+        readState: Boolean? = null,
+        highlighted: Boolean = false,
+        broken: Boolean = false,
     ): List<Item> = read { db ->
-        val (where, args) = itemFilter(search, collection, tag)
+        val (where, args) = itemFilter(
+            search, collection, tag, site, untagged, favorite, readState, highlighted, broken,
+        )
         db.rawQuery(
             "SELECT $UI_COLUMNS FROM items WHERE $where ORDER BY created_at DESC, id",
             args,
@@ -171,7 +320,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    suspend fun get(id: String): Item? = read { db ->
+    override suspend fun get(id: String): Item? = read { db ->
         db.rawQuery("SELECT * FROM items WHERE id = ?", arrayOf(id)).use { c ->
             if (c.moveToFirst()) c.toItem() else null
         }
@@ -183,9 +332,21 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    suspend fun query(search: String? = null, collection: String? = null, tag: String? = null): List<Item> =
+    suspend fun query(
+        search: String? = null,
+        collection: String? = null,
+        tag: String? = null,
+        site: String? = null,
+        untagged: Boolean = false,
+        favorite: Boolean = false,
+        readState: Boolean? = null,
+        highlighted: Boolean = false,
+        broken: Boolean = false,
+    ): List<Item> =
         read { db ->
-            val (where, args) = itemFilter(search, collection, tag)
+            val (where, args) = itemFilter(
+                search, collection, tag, site, untagged, favorite, readState, highlighted, broken,
+            )
             db.rawQuery(
                 "SELECT * FROM items WHERE $where ORDER BY created_at DESC, id",
                 args,
@@ -199,26 +360,18 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         search: String?,
         collection: String?,
         tag: String?,
-    ): Pair<String, Array<String>> {
-        val where = StringBuilder("deleted = 0")
-        val args = mutableListOf<String>()
-        if (!search.isNullOrBlank()) {
-            where.append(" AND (title LIKE ? OR url LIKE ? OR excerpt LIKE ?)")
-            val like = "%${search.trim()}%"
-            args += like; args += like; args += like
-        }
-        if (!collection.isNullOrBlank()) {
-            where.append(" AND (").append(memberLikePatterns(collection).joinToString(" OR ") { "collections LIKE ?" }).append(")")
-            args += memberLikePatterns(collection)
-        }
-        if (!tag.isNullOrBlank()) {
-            where.append(" AND (").append(memberLikePatterns(tag).joinToString(" OR ") { "tags LIKE ?" }).append(")")
-            args += memberLikePatterns(tag)
-        }
-        return where.toString() to args.toTypedArray()
-    }
+        site: String?,
+        untagged: Boolean,
+        favorite: Boolean,
+        readState: Boolean?,
+        highlighted: Boolean,
+        broken: Boolean,
+    ): Pair<String, Array<String>> =
+        itemFilterFor(
+            search, collection, tag, site, untagged, favorite, readState, highlighted, broken,
+        )
 
-    suspend fun all(): List<Item> = read { db ->
+    override suspend fun all(): List<Item> = read { db ->
         db.rawQuery("SELECT * FROM items ORDER BY created_at DESC, id", null).use { c ->
             buildList { while (c.moveToNext()) add(c.toItem()) }
         }
@@ -265,7 +418,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
 
     // ---------------------------------------------------------------- 收藏夹
 
-    suspend fun upsertFolder(folder: Folder, dirty: Boolean) = write { db ->
+    override suspend fun upsertFolder(folder: Folder, dirty: Boolean) = write { db ->
         db.insertWithOnConflict(
             TABLE_FOLDERS, null, folder.toFolderValues(dirty), SQLiteDatabase.CONFLICT_REPLACE,
         )
@@ -282,14 +435,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    suspend fun folder(id: String): Folder? = read { db ->
+    override suspend fun folder(id: String): Folder? = read { db ->
         db.rawQuery("SELECT * FROM folders WHERE id = ?", arrayOf(id)).use { c ->
             if (c.moveToFirst()) c.toFolder() else null
         }
     }
 
     /** 全部收藏夹，含墓碑（同步合并需要）。 */
-    suspend fun allFolders(): List<Folder> = read { db ->
+    override suspend fun allFolders(): List<Folder> = read { db ->
         db.rawQuery("SELECT * FROM folders ORDER BY path", null).use { c ->
             buildList { while (c.moveToNext()) add(c.toFolder()) }
         }
@@ -298,14 +451,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
     /** 活着的收藏夹（UI 用）。 */
     suspend fun folders(): List<Folder> = allFolders().filter { !it.deleted }
 
-    suspend fun hasDirtyFolders(): Boolean = read { db ->
+    override suspend fun hasDirtyFolders(): Boolean = read { db ->
         db.rawQuery("SELECT COUNT(*) FROM folders WHERE dirty = 1", null).use { c ->
             c.moveToFirst() && c.getInt(0) > 0
         }
     }
 
     /** 推送成功后清掉 dirty，并记下 collections.json 的新 blob sha。 */
-    suspend fun markFoldersClean(collectionsSha: String?) = write { db ->
+    override suspend fun markFoldersClean(collectionsSha: String?) = write { db ->
         db.update(TABLE_FOLDERS, ContentValues().apply { put("dirty", 0) }, "dirty = 1", null)
         if (collectionsSha != null) {
             db.insertWithOnConflict(
@@ -321,14 +474,25 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
 
     // ---------------------------------------------------------------- 同步支撑
 
-    suspend fun dirty(): List<Item> = read { db ->
+    override suspend fun dirty(): List<Item> = read { db ->
         db.rawQuery("SELECT * FROM items WHERE dirty = 1", null).use { c ->
             buildList { while (c.moveToNext()) add(c.toItem()) }
         }
     }
 
+    /** 首页/设置页的「待推送 N」：条目 + 收藏夹。 */
+    suspend fun pendingChangeCount(): Int = read { db ->
+        val items = db.rawQuery("SELECT COUNT(*) FROM items WHERE dirty = 1", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        val folders = db.rawQuery("SELECT COUNT(*) FROM folders WHERE dirty = 1", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        items + folders
+    }
+
     /** 推送成功后把 id -> 新 blob sha 写回，并清掉 dirty。 */
-    suspend fun markClean(idToSha: Map<String, String>) = write { db ->
+    override suspend fun markClean(idToSha: Map<String, String>) = write { db ->
         db.beginTransaction()
         try {
             for ((id, sha) in idToSha) {
@@ -352,13 +516,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    suspend fun remoteBlobs(): Map<String, String> = read { db ->
+    override suspend fun remoteBlobs(): Map<String, String> = read { db ->
         db.rawQuery("SELECT path, sha FROM remote_blobs", null).use { c ->
             buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
         }
     }
 
-    suspend fun replaceRemoteBlobs(paths: Map<String, String>) = write { db ->
+    override suspend fun replaceRemoteBlobs(paths: Map<String, String>) = write { db ->
         db.beginTransaction()
         try {
             db.delete(TABLE_REMOTE_BLOBS, null, null)
@@ -375,7 +539,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    suspend fun deleteLocal(ids: Collection<String>) = write { db ->
+    override suspend fun deleteLocal(ids: Collection<String>) = write { db ->
         if (ids.isEmpty()) return@write
         db.beginTransaction()
         try {
@@ -391,7 +555,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
     }
 
     /** 远端已被别的设备硬删时，本地跟着删 —— 但不动本地未推送的改动。 */
-    suspend fun deleteLocalIfClean(ids: Collection<String>) = write { db ->
+    override suspend fun deleteLocalIfClean(ids: Collection<String>) = write { db ->
         if (ids.isEmpty()) return@write
         ids.chunked(500).forEach { chunk ->
             val placeholders = chunk.joinToString(",") { "?" }
@@ -399,13 +563,28 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    suspend fun kv(key: String): String? = read { db ->
+    override suspend fun resetLocalMirror() = write { db ->
+        db.beginTransaction()
+        try {
+            db.delete(TABLE_ITEMS, null, null)
+            db.delete(TABLE_FOLDERS, null, null)
+            db.delete(TABLE_REMOTE_BLOBS, null, null)
+            db.delete("pending_meta", null, null)
+            // 只清同步游标，保留 ui.recent_searches 这类本地偏好。
+            db.delete("kv", "k LIKE 'sync.%'", null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    override suspend fun kv(key: String): String? = read { db ->
         db.rawQuery("SELECT v FROM kv WHERE k = ?", arrayOf(key)).use { c ->
             if (c.moveToFirst()) c.getString(0) else null
         }
     }
 
-    suspend fun setKv(key: String, value: String?) = write { db ->
+    override suspend fun setKv(key: String, value: String?) = write { db ->
         if (value == null) {
             db.delete("kv", "k = ?", arrayOf(key))
         } else {
@@ -497,7 +676,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    suspend fun deletedOlderThan(cutoffIso: String, limit: Int = 2000): List<Item> = read { db ->
+    override suspend fun deletedOlderThan(cutoffIso: String, limit: Int): List<Item> = read { db ->
         db.rawQuery(
             "SELECT * FROM items WHERE deleted = 1 AND dirty = 0 AND updated_at < ? " +
                 "ORDER BY updated_at LIMIT ?",
@@ -524,13 +703,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
     private suspend fun <T> read(block: (SQLiteDatabase) -> T): T =
         withContext(Dispatchers.IO) { mutex.withLock { block(readableDatabase) } }
 
-    private suspend fun write(block: (SQLiteDatabase) -> Unit) =
+    private suspend fun write(block: (SQLiteDatabase) -> Unit) {
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 block(writableDatabase)
                 writeCounter.incrementAndGet()
             }
         }
+    }
 
     /** 在一个 SQLite 事务里跑 [block]（已经持有 mutex，别在外面再嵌套 write）。 */
     private fun SQLiteDatabase.transaction(block: () -> Unit) {
@@ -558,6 +738,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         put("deleted", if (deleted) 1 else 0)
         put("source", source)
         put("device", device)
+        put("favorite", if (state.isFavorite) 1 else 0)
+        put("read", if (state.isRead) 1 else 0)
+        put("note", state.noteText)
+        put("state_json", state.toJson().toString())
+        put("link_status", linkHealth)
+        put("link_checked_at", linkCheckedAt)
+        put("link_code", linkCode)
         put("raw", toJson(baseRaw))
         put("blob_sha", blobSha)
         put("dirty", if (dirty) 1 else 0)
@@ -568,12 +755,34 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
 
     private fun Cursor.toItem(): Item {
         val raw = strOrNull("raw") ?: "{}"
+        val stateJson = strOrNull("state_json") ?: "{}"
         val tags = runCatching { JSONArray(strOrNull("tags") ?: "[]") }.getOrNull()?.let { arr ->
             (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
         } ?: emptyList()
         val collections = runCatching { JSONArray(strOrNull("collections") ?: "[]") }.getOrNull()?.let { arr ->
             (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
         } ?: emptyList()
+        val updatedAt = getString(getColumnIndexOrThrow("updated_at"))
+        val device = strOrNull("device") ?: ""
+        val parsedState = runCatching {
+            ItemState.fromJson(JSONObject(stateJson))
+        }.getOrDefault(ItemState())
+        val state = if (!parsedState.isEmpty) {
+            parsedState
+        } else {
+            // 迁移前/迁移失败的行：用独立列兜底，时间戳只能近似到条目更新时间。
+            ItemState(
+                favorite = if (getInt(getColumnIndexOrThrow("favorite")) != 0) {
+                    StateEntry("1", updatedAt, device)
+                } else null,
+                read = if (getInt(getColumnIndexOrThrow("read")) != 0) {
+                    StateEntry("1", updatedAt, device)
+                } else null,
+                note = strOrNull("note")?.takeIf { it.isNotBlank() }?.let {
+                    StateEntry(it, updatedAt, device)
+                },
+            )
+        }
         return Item(
             id = getString(getColumnIndexOrThrow("id")),
             url = getString(getColumnIndexOrThrow("url")),
@@ -585,13 +794,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
             tags = tags,
             collections = collections,
             createdAt = getString(getColumnIndexOrThrow("created_at")),
-            updatedAt = getString(getColumnIndexOrThrow("updated_at")),
+            updatedAt = updatedAt,
             deleted = getInt(getColumnIndexOrThrow("deleted")) != 0,
             source = strOrNull("source") ?: "manual",
-            device = strOrNull("device") ?: "",
+            device = device,
             idAlgo = Canonicalizer.ID_ALGO,
             dirty = getInt(getColumnIndexOrThrow("dirty")) != 0,
             rawJson = raw,
+            state = state,
+            linkHealth = getInt(getColumnIndexOrThrow("link_status")),
+            linkCheckedAt = strOrNull("link_checked_at"),
+            linkCode = if (isNull(getColumnIndexOrThrow("link_code"))) null else getInt(getColumnIndexOrThrow("link_code")),
         )
     }
 
@@ -618,7 +831,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
 
     companion object {
         private const val DB_NAME = "xflow.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 6
         private const val TABLE_ITEMS = "items"
         private const val TABLE_FOLDERS = "folders"
         private const val TABLE_REMOTE_BLOBS = "remote_blobs"
@@ -626,13 +839,18 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         /** SQLite 的变量上限保守取 500（老版本 hard limit 是 999）。 */
         private const val MAX_SQL_VARS = 500
 
+        /** 旧库修复：每片 256K 字符，13MB 的坏 raw 也能读出来。 */
+        private const val RAW_CHUNK_CHARS = 256 * 1024
+        private const val MAX_REPAIR_RAW_CHARS = 64 * 1024 * 1024
+
         /**
          * 列表查询的列：与 `SELECT *` 一致，只把 `raw` 换成空串。
          * 新增列时这里和建表语句要一起改。
          */
         private const val UI_COLUMNS =
             "id, canonical_url, url, title, excerpt, cover, favicon, tags, collections, " +
-                "created_at, updated_at, deleted, source, device, '' AS raw, blob_sha, dirty, meta_done"
+                "created_at, updated_at, deleted, source, device, '' AS raw, blob_sha, dirty, meta_done, " +
+                "favorite, read, note, state_json, link_status, link_checked_at, link_code"
     }
 }
 
@@ -648,9 +866,86 @@ data class PendingMeta(val id: String, val attempts: Int)
  * 两种形态都要匹配，否则子收藏夹页永远查不到成员（顶层收藏夹不受影响）。
  */
 internal fun memberLikePatterns(value: String): List<String> {
-    val plain = "%\"$value\"%"
+    val plain = "%\"${escapeLikeLiteral(value)}\"%"
     if ('/' !in value) return listOf(plain)
-    // `\/` 形态：路径里的每个 `/` 前都加反斜杠
-    val escaped = "%\"${value.replace("/", "\\/")}\"%"
+    // `\/` 形态：路径里的每个 `/` 前都加反斜杠（存进去只有 1 个反斜杠，
+    // 但 SQL LIKE 用了 ESCAPE '\\'，模式里必须写成 2 个才是字面反斜杠）。
+    val jsonEscaped = value.replace("/", "\\/")
+    val escaped = "%\"${escapeLikeLiteral(jsonEscaped)}\"%"
     return listOf(plain, escaped)
+}
+
+/**
+ * 搜索/筛选用的 `%contains%` 模式。
+ *
+ * 用户输入的 `%`、`_`、`\` 必须按字面量处理，否则搜 "100%" 会命中所有条目。
+ */
+internal fun likeContains(value: String): String = "%${escapeLikeLiteral(value)}%"
+
+internal fun escapeLikeLiteral(value: String): String =
+    value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+/**
+ * 列表查询的 WHERE。抽成顶层函数是为了能在纯 JVM 单测里验证
+ * 「tags 参与搜索」和「LIKE 通配符被转义」这两条契约。
+ */
+internal fun itemFilterFor(
+    search: String?,
+    collection: String?,
+    tag: String?,
+    site: String? = null,
+    untagged: Boolean = false,
+    favorite: Boolean = false,
+    readState: Boolean? = null,
+    highlighted: Boolean = false,
+    broken: Boolean = false,
+): Pair<String, Array<String>> {
+    val where = StringBuilder("deleted = 0")
+    val args = mutableListOf<String>()
+    if (!search.isNullOrBlank()) {
+        val like = likeContains(search.trim())
+        where.append(
+            " AND (title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'" +
+                " OR excerpt LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\'" +
+                " OR collections LIKE ? ESCAPE '\\')",
+        )
+        repeat(5) { args += like }
+    }
+    if (!collection.isNullOrBlank()) {
+        val patterns = memberLikePatterns(collection)
+        where.append(" AND (")
+            .append(patterns.joinToString(" OR ") { "collections LIKE ? ESCAPE '\\'" })
+            .append(")")
+        args += patterns
+    }
+    if (!tag.isNullOrBlank()) {
+        val patterns = memberLikePatterns(tag)
+        where.append(" AND (")
+            .append(patterns.joinToString(" OR ") { "tags LIKE ? ESCAPE '\\'" })
+            .append(")")
+        args += patterns
+    }
+    if (!site.isNullOrBlank()) {
+        // 同时匹配裸域名和子域名：github.com 命中 github.com 与 gist.github.com。
+        val rawHost = site.trim()
+            .lowercase()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .substringBefore('/')
+            .trimEnd('/')
+        if (rawHost.isNotBlank()) {
+            val host = escapeLikeLiteral(rawHost)
+            where.append(" AND (url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\')")
+            args += "%://$host%"
+            args += "%://%.$host%"
+        }
+    }
+    if (untagged) {
+        where.append(" AND (tags IS NULL OR tags = '[]')")
+    }
+    if (favorite) where.append(" AND favorite = 1")
+    if (readState != null) where.append(" AND read = ${if (readState) 1 else 0}")
+    if (highlighted) where.append(" AND state_json LIKE '%\"quote\"%'")
+    if (broken) where.append(" AND link_status = 2")
+    return where.toString() to args.toTypedArray()
 }

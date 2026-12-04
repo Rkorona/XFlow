@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.xflow.AppContainer
 import io.xflow.data.Folder
 import io.xflow.data.Item
+import io.xflow.data.SyncRecord
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 
 // 视图模型的状态与筛选入口；具体命令按职责分在同包文件里。
 
@@ -57,7 +59,32 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     private val _deletedCount = MutableStateFlow(0)
     val deletedCount = _deletedCount.asStateFlow()
 
+    /** 待推送的本地改动数（条目 + 收藏夹）。首页 sync chip 用。 */
+    internal val _pendingChanges = MutableStateFlow(0)
+    val pendingChanges = _pendingChanges.asStateFlow()
+
+    /** 最近一次同步尝试（成功或失败）。首页/设置页用来说明"上次到底怎么了"。 */
+    internal val _lastSync = MutableStateFlow<SyncRecord?>(null)
+    val lastSync = _lastSync.asStateFlow()
+
+    /** 最近搜索（本地 kv，不上传、不进 git）。 */
+    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
+    val recentSearches = _recentSearches.asStateFlow()
+
+    internal val _linkChecking = MutableStateFlow(false)
+    val linkChecking = _linkChecking.asStateFlow()
+
     private var browseFolderId: String? = null
+
+    /** 收藏夹内页的本地搜索/排序。放 ViewModel 才能从详情页返回时不丢（AnimatedContent 会重建页面）。 */
+    private val _folderQuery = MutableStateFlow("")
+    val folderQuery = _folderQuery.asStateFlow()
+    private val _folderSort = MutableStateFlow(HomeSortMode.NEWEST)
+    internal val folderSort = _folderSort.asStateFlow()
+
+    /** 未筛选的总条数：搜索时概览/快速访问仍显示真实总量。 */
+    private val _totalCount = MutableStateFlow(0)
+    val totalCount = _totalCount.asStateFlow()
 
     private val _filter = MutableStateFlow(ListFilter())
     val filter = _filter.asStateFlow()
@@ -87,6 +114,8 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
 
     init {
         refreshGithubOwner()
+        _lastSync.value = container.settings.lastSyncRecord
+        viewModelScope.launch { loadRecentSearches() }
         // 搜索/筛选输入防抖
         viewModelScope.launch {
             _filter.collectLatest { f ->
@@ -146,17 +175,50 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
 
     fun setQuery(q: String) = _filter.update {
         resetHomePaging()   // 换了结果集，回第一页
-        it.copy(query = q)
+        val parsed = SearchQuery.parse(q)
+        // 操作符优先于旧 chip：输入 #tag / folder: 后清掉显式筛选，避免两者打架。
+        it.copy(
+            query = q,
+            tag = if (parsed.tag != null) null else it.tag,
+            collection = if (parsed.folder != null) null else it.collection,
+        )
     }
 
     fun setCollection(name: String?) = _filter.update {
         resetHomePaging()
-        it.copy(collection = name, tag = null)
+        // 标签 + 收藏夹可以叠加；以前这里顺手清掉另一个，用户没法组合筛选。
+        it.copy(collection = name)
     }
 
     fun setTag(name: String?) = _filter.update {
         resetHomePaging()
-        it.copy(tag = name, collection = null)
+        it.copy(tag = name)
+    }
+
+    /** 打开一条搜索结果时记录这次查询；只有长度 ≥2 才记，避免存下每个按键。 */
+    fun rememberSearch(raw: String) {
+        val q = raw.trim()
+        if (q.length < 2) return
+        val next = (listOf(q) + _recentSearches.value).distinct().take(MAX_RECENT_SEARCHES)
+        if (next == _recentSearches.value) return
+        _recentSearches.value = next
+        viewModelScope.launch {
+            container.store.setKv(KEY_RECENT_SEARCHES, JSONArray(next).toString())
+        }
+    }
+
+    fun clearRecentSearches() {
+        _recentSearches.value = emptyList()
+        viewModelScope.launch { container.store.setKv(KEY_RECENT_SEARCHES, null) }
+    }
+
+    private suspend fun loadRecentSearches() {
+        val raw = container.store.kv(KEY_RECENT_SEARCHES) ?: return
+        val list = runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+        }.getOrNull() ?: return
+        _recentSearches.value = list.take(MAX_RECENT_SEARCHES)
     }
 
     fun clearStatus() {
@@ -187,8 +249,17 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
 
     /** 收藏夹页切换到某个收藏夹（id）；传 null 表示离开该页。 */
     fun browseFolder(id: String?) {
+        if (browseFolderId != id) _folderQuery.value = ""
         browseFolderId = id
         viewModelScope.launch { reload() }
+    }
+
+    fun setFolderQuery(value: String) {
+        _folderQuery.value = value
+    }
+
+    internal fun setFolderSort(mode: HomeSortMode) {
+        _folderSort.value = mode
     }
 
     /** 父收藏夹 id；父级不存在（如刚被另一台设备删掉）时返回 null。 */
@@ -207,7 +278,19 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
      */
     internal suspend fun reloadItems(f: ListFilter = _filter.value) {
         // 列表用 queryForUi：不拉 raw 列，省掉每条十几 KB 的原始 JSON
-        _items.value = container.store.queryForUi(f.query, f.collection, f.tag)
+        val q = SearchQuery.parse(f.query)
+        _items.value = container.store.queryForUi(
+            search = q.text,
+            collection = f.collection ?: q.folder,
+            tag = f.tag ?: q.tag,
+            site = q.site,
+            untagged = q.untagged,
+            favorite = q.favorite,
+            readState = q.readState,
+            highlighted = q.highlighted,
+            broken = q.broken,
+        )
+        _totalCount.value = container.store.count()
         reloadBrowsed()
     }
 
@@ -215,12 +298,26 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     internal suspend fun reload(f: ListFilter = _filter.value) {
         seenVersion = container.store.version
         // 列表用 queryForUi：不拉 raw 列，省掉每条十几 KB 的原始 JSON
-        _items.value = container.store.queryForUi(f.query, f.collection, f.tag)
+        val q = SearchQuery.parse(f.query)
+        _items.value = container.store.queryForUi(
+            search = q.text,
+            collection = f.collection ?: q.folder,
+            tag = f.tag ?: q.tag,
+            site = q.site,
+            untagged = q.untagged,
+            favorite = q.favorite,
+            readState = q.readState,
+            highlighted = q.highlighted,
+            broken = q.broken,
+        )
         val (tags, collections) = container.store.facets()
         _tags.value = tags
         _collections.value = collections
         _folders.value = container.store.folders()
+        _totalCount.value = container.store.count()
         _deletedCount.value = container.store.countDeleted()
+        _pendingChanges.value = container.store.pendingChangeCount()
+        _lastSync.value = container.settings.lastSyncRecord
         reloadBrowsed()
     }
 
@@ -247,5 +344,7 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     companion object {
         /** ADR D5：距最后一次本地改动 60s 才合并推送。 */
         internal const val PUSH_DEBOUNCE_MS = 60_000L
+        private const val MAX_RECENT_SEARCHES = 8
+        private const val KEY_RECENT_SEARCHES = "ui.recent_searches"
     }
 }

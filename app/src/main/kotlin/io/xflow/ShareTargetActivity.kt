@@ -1,24 +1,33 @@
 package io.xflow
 
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
+import io.xflow.data.Folder
 import io.xflow.data.Item
+import io.xflow.data.ensureFolderChain
 import io.xflow.data.meta.MetadataWorker
+import io.xflow.ui.ShareTargetScreen
+import io.xflow.ui.theme.XFlowTheme
 import kotlinx.coroutines.launch
 
 /**
  * 分享目标 —— ADR 0002 / D1 提到的"Android 端唯一通用入口"。
  *
- * Chrome、Firefox、Quetta 的分享菜单都会走到这里，这是移动端
- * 覆盖面最广的收藏方式（移动端浏览器扩展只覆盖 Firefox 那一小撮用户）。
+ * 流程分成两段：
+ *  1. 解析出 URL 后**立即落库**，进程被杀也不会丢；
+ *  2. 再弹一个 6 秒的归类面板（标签/收藏夹），不操作就按当前选择结束。
  *
- * 这个 Activity 故意不挂 UI：保存完就 finish，用户看到的是一个 Toast。
+ * 面板只负责归类；标题/摘要仍由 MetadataWorker 后台补。这样既保留原来的一键收藏，
+ * 又不用「先存进默认位置、回头再进 App 整理」。
  */
 class ShareTargetActivity : ComponentActivity() {
+
+    /** 自动倒计时和「收藏」按钮可能同时触发，只允许结束一次。 */
+    private var finishing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,30 +44,86 @@ class ShareTargetActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            val parsedTitle = subject?.takeIf { it.isNotBlank() && !it.startsWith("http") }
             val item = runCatching {
                 Item.create(
                     url = url,
-                    title = subject?.takeIf { it.isNotBlank() && !it.startsWith("http") },
+                    title = parsedTitle,
                     source = "share-android",
                     device = container.settings.device,
                 )
             }.getOrNull()
+            if (item == null) {
+                toast("这个链接无法收藏")
+                finish()
+                return@launch
+            }
 
             // 注意要排除墓碑：删掉的链接必须能从分享入口重新收藏回来
-            val existing = item?.let { container.store.get(it.id) }
+            val existing = container.store.get(item.id)
+            val existingLive = existing != null && !existing.deleted
+            val target = if (existingLive) existing!! else item
+            if (!existingLive) {
+                container.store.upsert(item, dirty = true)
+            }
 
-            when {
-                item == null -> toast("这个链接无法收藏")
-                existing != null && !existing.deleted -> toast("已在收藏中")
-                else -> {
-                    container.store.upsert(item, dirty = true)
-                    // 先抓元数据，再由 worker 自己触发同步 —— 这样 title/cover
-                    // 和这条书签一起进同一个 commit，而不是先推一条光秃 URL。
-                    container.store.enqueueMeta(listOf(item.id))
-                    MetadataWorker.enqueue(this@ShareTargetActivity)
-                    toast("已收藏")
+            val folders = container.store.folders()
+            val popularTags = container.store.facets().first.take(10).map { it.first }
+            val tags = (popularTags + target.tags).distinct().sorted()
+            if (isFinishing || isDestroyed) return@launch
+
+            setContent {
+                XFlowTheme {
+                    ShareTargetScreen(
+                        title = target.title ?: parsedTitle ?: "未命名收藏",
+                        host = item.host,
+                        existing = existingLive,
+                        folders = folders,
+                        tags = tags,
+                        initialTags = target.tags,
+                        initialCollections = target.collections,
+                        onFinish = { pickedTags, pickedFolders ->
+                            finishWith(target, pickedTags, pickedFolders, existingLive)
+                        },
+                    )
                 }
             }
+        }
+    }
+
+    private fun finishWith(
+        base: Item,
+        tags: List<String>,
+        folders: List<String>,
+        existingLive: Boolean,
+    ) {
+        if (finishing) return
+        finishing = true
+        lifecycleScope.launch {
+            val cleanTags = tags.map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+            val cleanFolders = folders.mapNotNull { Folder.normalize(it) }.distinct()
+            cleanFolders.forEach { container.store.ensureFolderChain(it) }
+
+            val unchanged = cleanTags == base.tags && cleanFolders == base.collections
+            if (unchanged && existingLive) {
+                finish()
+                return@launch
+            }
+
+            if (!unchanged || !existingLive) {
+                container.store.upsert(
+                    base.withEdits(tags = cleanTags, collections = cleanFolders),
+                    dirty = true,
+                )
+            }
+            if (!existingLive) {
+                // 抓标题/封面；抓完 MetadataWorker 会自己同步，标签/收藏夹一起进同一个 commit。
+                container.store.enqueueMeta(listOf(base.id))
+                MetadataWorker.enqueue(this@ShareTargetActivity)
+            }
+            toast(if (existingLive) "已更新归类" else "已收藏")
             finish()
         }
     }

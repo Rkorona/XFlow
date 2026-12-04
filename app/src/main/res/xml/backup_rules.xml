@@ -1,13 +1,17 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older that API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  API 30 及以下的备份规则。
+
+  绝对不要备份：
+  - xflow.xml：PAT 用 Keystore 密钥加密，而 Keystore 密钥不随备份走；
+    恢复后 token 解不开，还会把旧设备的 device 标识一起带过来（ADR D6 的 LWW 决胜会失序）。
+  - xflow.db：本地镜像/remote_blobs/dirty 状态，恢复后和远端不一致；
+    换机应通过 GitHub 仓库重新拉取（zipball），而不是恢复旧库。
 -->
 <full-backup-content>
-  <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="xflow.xml" />
+    <exclude domain="database" path="xflow.db" />
+    <exclude domain="database" path="xflow.db-journal" />
+    <exclude domain="database" path="xflow.db-wal" />
+    <exclude domain="database" path="xflow.db-shm" />
 </full-backup-content>

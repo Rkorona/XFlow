@@ -30,6 +30,23 @@ internal fun formatDay(iso: String): String = runCatching {
         .format(DateTimeFormatter.ofPattern("MM-dd"))
 }.getOrDefault("")
 
+/**
+ * 同步状态的相对时间。设置页/首页只给「刚刚 / 3 分钟前」，精确时间点开再看。
+ * 时钟回拨时按「刚刚」处理，不显示负数。
+ */
+internal fun relativeTime(iso: String?, now: Instant = Instant.now()): String {
+    if (iso.isNullOrBlank()) return ""
+    val then = runCatching { Instant.parse(iso) }.getOrNull() ?: return ""
+    val seconds = ChronoUnit.SECONDS.between(then, now).coerceAtLeast(0)
+    return when {
+        seconds < 60 -> "刚刚"
+        seconds < 3_600 -> "${seconds / 60} 分钟前"
+        seconds < 86_400 -> "${seconds / 3_600} 小时前"
+        seconds < 86_400 * 7 -> "${seconds / 86_400} 天前"
+        else -> formatDate(iso)
+    }
+}
+
 // ---------------------------------------------------------------- 时间分组
 
 /** 列表按「收藏时间」分段。声明顺序即显示顺序。 */

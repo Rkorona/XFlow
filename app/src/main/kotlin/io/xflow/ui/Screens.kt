@@ -53,6 +53,7 @@ sealed interface Screen {
     data class Detail(val id: String) : Screen
     data object Trash : Screen
     data object Tags : Screen
+    data object Duplicates : Screen
     data object Settings : Screen
 }
 
@@ -61,7 +62,7 @@ private enum class ScreenMotion { TopLevel, Forward, Backward }
 
 private fun Screen.isTopLevelDestination(): Boolean = when (this) {
     Screen.BookmarkList, Screen.Collections, Screen.Settings -> true
-    is Screen.FolderPage, is Screen.Detail, Screen.Trash, Screen.Tags -> false
+    is Screen.FolderPage, is Screen.Detail, Screen.Trash, Screen.Tags, Screen.Duplicates -> false
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
@@ -246,6 +247,11 @@ fun XFlowRoot(vm: AppViewModel) {
                             },
                         )
 
+                        Screen.Duplicates -> DuplicatesScreen(
+                            vm = vm,
+                            onBack = { navigateTo(Screen.Settings, ScreenMotion.Backward) },
+                        )
+
                         Screen.Tags -> TagsScreen(
                             vm = vm,
                             onBack = { navigateTo(Screen.BookmarkList, ScreenMotion.Backward) },
@@ -264,6 +270,9 @@ fun XFlowRoot(vm: AppViewModel) {
                         Screen.Settings -> SettingsScreen(
                             vm = vm,
                             onBack = { navigateTo(Screen.BookmarkList, ScreenMotion.TopLevel) },
+                            onOpenDuplicates = {
+                                navigateTo(Screen.Duplicates, ScreenMotion.Forward)
+                            },
                         )
                     }
                 }

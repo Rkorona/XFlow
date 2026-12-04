@@ -46,6 +46,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -92,6 +93,7 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
     // 现在只有真正读 `.value` 的那个 TextField 会重组。
     val title = remember { mutableStateOf("") }
     val excerpt = remember { mutableStateOf("") }
+    val noteDraft = remember { mutableStateOf("") }
     var tagSelection by remember { mutableStateOf(emptySet<String>()) }
     var collectionSelection by remember { mutableStateOf(emptySet<String>()) }
     var editUrlSheet by remember { mutableStateOf(false) }
@@ -115,6 +117,7 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
         item = found
         title.value = found?.title.orEmpty()
         excerpt.value = found?.excerpt.orEmpty()
+        noteDraft.value = found?.state?.noteText.orEmpty()
         tagSelection = found?.tags?.toSet() ?: emptySet()
         collectionSelection = found?.collections?.toSet() ?: emptySet()
         loaded = true
@@ -321,6 +324,80 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
                     }
                 }
             }
+            PageSectionHeader(
+                title = "状态与笔记",
+                note = "字段级同步，不覆盖标题/摘要",
+            )
+            if (!current.deleted) {
+                PageSurfaceCard {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = current.state.isFavorite,
+                            onClick = {
+                                vm.setFavorite(current, !current.state.isFavorite) { item = it }
+                            },
+                            label = { Text("收藏") },
+                        )
+                        FilterChip(
+                            selected = current.state.isRead,
+                            onClick = {
+                                vm.setRead(current, !current.state.isRead) { item = it }
+                            },
+                            label = { Text("已读") },
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = noteDraft.value,
+                        onValueChange = { noteDraft.value = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("笔记") },
+                        placeholder = { Text("只对自己可见，和书签一起同步") },
+                        minLines = 2,
+                        maxLines = 5,
+                        shape = MaterialTheme.shapes.large,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                vm.setNote(current, noteDraft.value.trim().ifBlank { null }) {
+                                    item = it
+                                }
+                            },
+                        ) { Text("保存笔记") }
+                    }
+                }
+            }
+
+            if (current.state.highlights.isNotEmpty()) {
+                PageSectionHeader(title = "高亮", note = "${current.state.highlights.size} 条")
+                current.state.highlights.forEach { highlight ->
+                    PageSurfaceCard {
+                        Text(
+                            text = "“${highlight.quote}”",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        highlight.note?.let {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = relativeTime(highlight.at),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
             PageSectionHeader(
                 title = "分类整理",
                 note = if (current.deleted) "恢复后可编辑" else "可多选",

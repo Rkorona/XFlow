@@ -47,6 +47,53 @@ class ItemTest {
     }
 
     @Test
+    fun `live item serialises source not the raw json`() {
+        val json = JSONObject(sample().toJson())
+        assertEquals("test", json.getString("source"))
+        assertFalse("source 不能是整段 raw JSON", json.getString("source").startsWith("{"))
+    }
+
+    @Test
+    fun `toJson never writes an oversized source value`() {
+        val item = sample().copy(source = "x".repeat(10_000))
+        val json = JSONObject(item.toJson())
+        assertEquals("legacy", json.getString("source"))
+        assertTrue(json.toString().length < 5_000)
+    }
+
+    @Test
+    fun `toJson replaces an oversized source inside raw instead of copying it`() {
+        val hugeRaw = JSONObject()
+            .put("id", "aaaaaaaaaaaa")
+            .put("url", "https://example.com/a")
+            .put("source", "x".repeat(1_000_000))
+            .toString()
+        val item = sample().copy(id = "aaaaaaaaaaaa", rawJson = hugeRaw, source = "test")
+        assertTrue(item.toJson().length < 10_000)
+    }
+
+    @Test
+    fun `fromJson repairs a source field that contains a nested json object`() {
+        val raw = """
+            {
+              "schema": 1,
+              "id": "2dce0a4c5044",
+              "url": "https://example.com/a",
+              "canonical_url": "https://example.com/a",
+              "source": "{\"nested\":true}",
+              "created_at": "2026-01-01T00:00:00Z",
+              "updated_at": "2026-01-01T00:00:00Z"
+            }
+        """.trimIndent()
+
+        val parsed = Item.fromJson(raw)
+        assertEquals("legacy", parsed.source)
+        assertTrue(parsed.sourceRepaired)
+        assertFalse(parsed.rawJson.contains("nested"))
+        assertEquals("legacy", JSONObject(parsed.toJson()).getString("source"))
+    }
+
+    @Test
     fun `live item keeps every field`() {
         val json = JSONObject(sample().toJson())
         assertFalse(json.getBoolean("deleted"))
@@ -91,6 +138,30 @@ class ItemTest {
         assertEquals("选中的那句话", json.getJSONObject("extra").getString("highlight"))
         assertEquals(42, json.getInt("future_field"))
         assertEquals("新标题", json.getString("title"))
+    }
+
+    @Test
+    fun `legacy extra highlight becomes a state highlight but stays in extra`() {
+        val raw = """
+            {
+              "schema": 1,
+              "id": "2dce0a4c5044",
+              "url": "https://example.com/a",
+              "canonical_url": "https://example.com/a",
+              "created_at": "2026-01-01T00:00:00Z",
+              "updated_at": "2026-01-02T00:00:00Z",
+              "device": "ext-chrome",
+              "extra": { "highlight": "选中的那句话" }
+            }
+        """.trimIndent()
+
+        val parsed = Item.fromJson(raw)
+        assertEquals(1, parsed.state.highlights.size)
+        assertEquals("选中的那句话", parsed.state.highlights.first().quote)
+
+        val json = JSONObject(parsed.toJson())
+        assertTrue(json.getJSONObject("extra").getString("highlight").isNotEmpty())
+        assertEquals(1, json.getJSONObject("state").getJSONArray("highlights").length())
     }
 
     @Test

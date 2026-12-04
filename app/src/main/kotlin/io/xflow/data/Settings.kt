@@ -5,11 +5,56 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import io.xflow.data.net.GitHubConfig
+import io.xflow.data.sync.SyncSettings
+import org.json.JSONObject
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * 最近一次同步尝试的结果。
+ *
+ * 与 [Settings.lastSyncAt] 分开：[lastSyncAt] 只记**成功**时间；[SyncRecord] 失败也记，
+ * 这样首页/设置页能回答「上次到底怎么了」，而不是只有一个绿色状态点。
+ */
+data class SyncRecord(
+    val at: String,
+    val ok: Boolean,
+    val pulled: Int = 0,
+    val pushed: Int = 0,
+    val message: String? = null,
+    val status: Int? = null,
+    /** GitHub 限流恢复时间（epoch seconds），仅 403/429 时有值。 */
+    val rateLimitReset: Long? = null,
+) {
+    fun toJson(): String = JSONObject().apply {
+        put("at", at)
+        put("ok", ok)
+        put("pulled", pulled)
+        put("pushed", pushed)
+        put("message", message)
+        put("status", status)
+        put("rate_limit_reset", rateLimitReset)
+    }.toString()
+
+    companion object {
+        fun fromJson(text: String): SyncRecord? = runCatching {
+            val o = JSONObject(text)
+            SyncRecord(
+                at = o.optString("at"),
+                ok = o.optBoolean("ok", false),
+                pulled = o.optInt("pulled", 0),
+                pushed = o.optInt("pushed", 0),
+                message = if (o.isNull("message")) null else o.optString("message").ifBlank { null },
+                status = if (o.isNull("status")) null else o.optInt("status"),
+                rateLimitReset = if (o.isNull("rate_limit_reset")) null else o.optLong("rate_limit_reset"),
+            )
+        }.getOrNull()
+    }
+}
 
 /**
  * 同步配置 —— ADR 0002 / D8。
@@ -18,7 +63,7 @@ import javax.crypto.spec.GCMParameterSpec
  * PAT 用 Android Keystore 里的 AES-256-GCM 密钥加密后落 SharedPreferences，
  * 明文永不入盘、永不入日志。
  */
-class Settings(context: Context) {
+class Settings(context: Context) : SyncSettings {
 
     private val prefs = context.getSharedPreferences("xflow", Context.MODE_PRIVATE)
     private val box = SecretBox()
@@ -35,16 +80,51 @@ class Settings(context: Context) {
         get() = prefs.getString(KEY_BRANCH, "main").orEmpty().ifBlank { "main" }
         set(value) { prefs.edit().putString(KEY_BRANCH, value.trim().ifBlank { "main" }).apply() }
 
-    var device: String
-        get() = prefs.getString(KEY_DEVICE, null)
-            ?: "android-${android.os.Build.MODEL}".lowercase().replace(Regex("[^a-z0-9.-]+"), "-")
-                .also { prefs.edit().putString(KEY_DEVICE, it).apply() }
+    /**
+     * 本机标识。
+     *
+     * ADR D6 的 LWW 平局靠它决胜，所以"同型号手机"绝不能同 id。
+     * 旧版本用的是 `android-${Build.MODEL}`，这里做一次性迁移：
+     * 首次读到旧默认值时补一个随机后缀；备份恢复后 device 也随备份走的问题
+     * 由备份规则排除 `xflow.xml` 解决（见 AndroidManifest / backup_rules）。
+     */
+    override var device: String
+        get() {
+            val stored = prefs.getString(KEY_DEVICE, null)
+            if (!stored.isNullOrBlank()) {
+                if (!prefs.getBoolean(KEY_DEVICE_MIGRATED, false)) {
+                    val legacy = legacyDeviceName()
+                    val migrated = if (stored == legacy) "$legacy-${randomSuffix()}" else stored
+                    prefs.edit()
+                        .putString(KEY_DEVICE, migrated)
+                        .putBoolean(KEY_DEVICE_MIGRATED, true)
+                        .apply()
+                    return migrated
+                }
+                return stored
+            }
+            val fresh = "${legacyDeviceName()}-${randomSuffix()}"
+            prefs.edit()
+                .putString(KEY_DEVICE, fresh)
+                .putBoolean(KEY_DEVICE_MIGRATED, true)
+                .apply()
+            return fresh
+        }
         set(value) { prefs.edit().putString(KEY_DEVICE, value.trim()).apply() }
 
-    /** 仓库里 `collections.json` 之外无需额外配置；这里记住上次同步时间用于展示。 */
-    var lastSyncAt: String?
+    /** 仓库里 `collections.json` 之外无需额外配置；这里记住上次**成功**同步时间。 */
+    override var lastSyncAt: String?
         get() = prefs.getString(KEY_LAST_SYNC, null)
         set(value) { prefs.edit().putString(KEY_LAST_SYNC, value).apply() }
+
+    /** 最近一次同步尝试（成功或失败）。UI 用它显示健康度/失败原因。 */
+    override var lastSyncRecord: SyncRecord?
+        get() = prefs.getString(KEY_LAST_RECORD, null)?.let(SyncRecord::fromJson)
+        set(value) {
+            prefs.edit().apply {
+                if (value == null) remove(KEY_LAST_RECORD) else putString(KEY_LAST_RECORD, value.toJson())
+            }.apply()
+        }
 
     /** 是否有 PAT。读失败（例如恢复备份后 Keystore 密钥丢失）返回 false。 */
     val hasToken: Boolean get() = !token.isNullOrBlank()
@@ -63,7 +143,7 @@ class Settings(context: Context) {
             }.apply()
         }
 
-    fun config(): GitHubConfig? {
+    override fun config(): GitHubConfig? {
         val t = token
         if (owner.isBlank() || repo.isBlank() || t.isNullOrBlank()) return null
         return GitHubConfig(owner = owner, repo = repo, branch = branch, token = t)
@@ -112,6 +192,12 @@ class Settings(context: Context) {
         }
     }
 
+    private fun legacyDeviceName(): String =
+        "android-${android.os.Build.MODEL}".lowercase().replace(Regex("[^a-z0-9.-]+"), "-")
+
+    private fun randomSuffix(): String =
+        UUID.randomUUID().toString().replace("-", "").take(6)
+
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "xflow-github-token"
@@ -120,7 +206,9 @@ class Settings(context: Context) {
         const val KEY_REPO = "repo"
         const val KEY_BRANCH = "branch"
         const val KEY_DEVICE = "device"
+        const val KEY_DEVICE_MIGRATED = "device_migrated"
         const val KEY_TOKEN = "token"
         const val KEY_LAST_SYNC = "last_sync"
+        const val KEY_LAST_RECORD = "last_sync_record"
     }
 }
