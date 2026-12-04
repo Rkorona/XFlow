@@ -22,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.FloatingToolbarExitDirection
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -304,14 +305,14 @@ fun XFlowRoot(vm: AppViewModel) {
             }
         }
 
-        // Snackbar 位于悬浮导航栏上方，避免遮挡
+        // Snackbar 位于悬浮导航栏上方，使用跟随明暗主题的 M3E 圆角样式（避免默认 inverseSurface 在深色下发白）
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(
-                    bottom = if (destination != null) {
+                    bottom = if (destination != null && !hasSelection && !folderSelectionActive) {
                         FloatingNavBarDefaults.ContentBottomInset
                     } else {
                         16.dp
@@ -319,7 +320,18 @@ fun XFlowRoot(vm: AppViewModel) {
                     start = 16.dp,
                     end = 16.dp,
                 ),
-        )
+        ) { data ->
+            val colors = MaterialTheme.colorScheme
+            Snackbar(
+                snackbarData = data,
+                shape = MaterialTheme.shapes.large,
+                containerColor = colors.surfaceContainerHighest,
+                contentColor = colors.onSurface,
+                actionColor = colors.primary,
+                actionContentColor = colors.primary,
+                dismissActionContentColor = colors.onSurfaceVariant,
+            )
+        }
 
         // 悬浮导航栏（仅顶层页面显示；多选时让位给上下文工具栏）
         AnimatedVisibility(
