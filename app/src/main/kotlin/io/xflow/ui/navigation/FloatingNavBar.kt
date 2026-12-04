@@ -8,8 +8,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -36,7 +39,7 @@ import io.xflow.ui.XFlowMotion
 
 object FloatingNavBarDefaults {
     /** 底部悬浮导航栏占的高度：页面内容 / snackbar 要给它让位。 */
-    val ContentBottomInset: Dp = 96.dp
+    val ContentBottomInset: Dp = 84.dp
 }
 
 /**
@@ -59,7 +62,8 @@ fun FloatingNavBar(
 ) {
     HorizontalFloatingToolbar(
         expanded = true,
-        modifier = modifier,
+        modifier = modifier.height(52.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         scrollBehavior = scrollBehavior,
     ) {
         Destination.entries.forEach { destination ->
@@ -67,7 +71,7 @@ fun FloatingNavBar(
                 destination = destination,
                 selected = destination == current,
                 onClick = { onSelect(destination) },
-                modifier = Modifier.padding(horizontal = 2.dp),
+                modifier = Modifier.padding(horizontal = 1.dp),
             )
         }
     }
@@ -133,7 +137,7 @@ private fun FloatingNavItem(
                 onClick = onClick,
                 interactionSource = interactionSource,
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -141,10 +145,12 @@ private fun FloatingNavItem(
             // 选中时文字可见并承担无障碍名称，未选中时图标自己当名称
             contentDescription = if (selected) null else label,
             tint = contentColor,
-            modifier = Modifier.graphicsLayer {
-                scaleX = iconScale
-                scaleY = iconScale
-            },
+            modifier = Modifier
+                .size(20.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
         )
         AnimatedVisibility(
             visible = selected,
@@ -155,9 +161,9 @@ private fun FloatingNavItem(
         ) {
             Text(
                 text = label,
-                modifier = Modifier.padding(start = 8.dp),
+                modifier = Modifier.padding(start = 6.dp),
                 color = contentColor,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
             )
         }
