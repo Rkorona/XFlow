@@ -34,8 +34,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -310,10 +310,10 @@ internal fun DashboardBentoHub(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = colors.onPrimaryContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.size(16.dp),
+                            imageVector = Icons.Default.ArrowDownward,
+                            contentDescription = "跳转到全部书签",
+                            tint = colors.onPrimaryContainer.copy(alpha = 0.75f),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
 

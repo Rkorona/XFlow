@@ -252,9 +252,17 @@ internal fun BookmarkListScreen(
                             trashCount = deletedCount,
                             configured = configured,
                             onAll = {
+                                val targetIndex = 3 +
+                                    (if (recentSearches.isNotEmpty()) 1 else 0) +
+                                    1 + // bento_hub
+                                    2 + // quick_access_heading + quick_access_folders
+                                    (if (recentItems.isNotEmpty()) 2 else 0)
                                 vm.setQuery("")
                                 vm.setCollection(null)
                                 vm.setTag(null)
+                                layoutScope.launch {
+                                    runCatching { vm.homeListState.animateScrollToItem(targetIndex) }
+                                }
                             },
                             onUnfiled = vm::openUnfiled,
                             onCollections = onOpenCollections,
