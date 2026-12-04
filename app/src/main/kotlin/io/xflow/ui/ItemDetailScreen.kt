@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,48 +14,54 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.MediumFlexibleTopAppBar
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,26 +71,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import io.xflow.data.Folder
 import io.xflow.data.Item
-import io.xflow.data.ItemImages
 import io.xflow.data.MetaProgress
 import kotlinx.coroutines.delay
 
-// 详情 / 编辑页。
-
-// ---------------------------------------------------------------- 详情 / 编辑
-
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * M3E 书签详情页：
+ * 沉浸式 Hero 封面 + 悬浮控制按钮 + 连接式快捷状态条 + 个人笔记/高亮 + 变形标签编辑器 + 底部悬浮保存坞。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -91,9 +96,6 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
     val allFolders by vm.folders.collectAsStateWithLifecycle()
 
     var item by remember { mutableStateOf<Item?>(null) }
-    // 输入框状态住在一个 MutableState 里而不是拆成 `var title`：
-    // 用 `var` 时每敲一个字都会重组整页（封面、两个 chip 编辑器、链接卡片…）。
-    // 现在只有真正读 `.value` 的那个 TextField 会重组。
     val title = remember { mutableStateOf("") }
     val excerpt = remember { mutableStateOf("") }
     val noteDraft = remember { mutableStateOf("") }
@@ -105,11 +107,8 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
-    /** 抓取进度：非 null 且 `pending` = 正在抓，`lastError` = 上次失败的原因。 */
     var metaProgress by remember { mutableStateOf<MetaProgress?>(null) }
-    /** 手动重试后自增，让下面的轮询重新开一轮。 */
     var metaWatch by remember { mutableStateOf(0) }
-    /** 详情内容随页面一起淡入，而不是「加载完直接砸到屏幕上」。 */
     var contentRevealed by remember { mutableStateOf(false) }
 
     LaunchedEffect(loaded) { if (loaded) contentRevealed = true }
@@ -130,8 +129,6 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
         loaded = true
     }
 
-    // 抓取中就在这张卡片上明说「正在抓取」，失败了就说出原因（HTTP 403 / 超时…）。
-    // 以前这两件事都是静默的：标题空着，用户只能猜是不是 Bug。
     LaunchedEffect(id, metaWatch) {
         while (true) {
             val progress = vm.metaProgress(id)
@@ -143,427 +140,403 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
 
     BackHandler(onBack = onBack)
 
-    // 与首页一致：滚动时大标题收起
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = {
-            MediumFlexibleTopAppBar(
-                title = { Text("书签详情") },
-                subtitle = {
-                    Text(
-                        text = item?.let {
-                            if (it.deleted) "回收站 · ${it.host}" else "查看与编辑 · ${it.host}"
-                        } ?: "加载中…",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+    val colors = MaterialTheme.colorScheme
+    val current = item
+    if (!loaded || current == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.surface),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (loaded) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("条目不存在", style = MaterialTheme.typography.titleMedium)
+                    FilledTonalButton(onClick = onBack, shape = CircleShape) {
+                        Text("返回")
                     }
-                },
-                actions = {
-                    val current = item
-                    if (current != null) {
-                        if (!current.deleted) {
-                            FilledTonalButton(
-                                onClick = {
-                                    vm.save(
-                                        item = current,
-                                        title = title.value,
-                                        excerpt = excerpt.value,
-                                        tags = tagSelection.toList(),
-                                        collections = collectionSelection.toList(),
-                                    )
-                                    onBack()
-                                },
-                                modifier = Modifier.padding(end = 4.dp),
-                            ) { Text("保存") }
-                        } else {
-                            FilledTonalButton(
-                                onClick = { confirmRestore = true },
-                                modifier = Modifier.padding(end = 4.dp),
-                            ) { Text("恢复") }
-                        }
-                        Box {
-                            IconButton(onClick = { showMoreMenu = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "更多操作")
-                            }
-                            DropdownMenu(
-                                expanded = showMoreMenu,
-                                onDismissRequest = { showMoreMenu = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("浏览器打开") },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(current.url)))
-                                        }.onFailure { vm.announce("无法打开链接") }
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("复制链接") },
-                                    leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                        clipboard?.setPrimaryClip(ClipData.newPlainText("url", current.url))
-                                        vm.announce("链接已复制")
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("分享链接") },
-                                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        val send = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, current.url)
-                                        }
-                                        runCatching {
-                                            context.startActivity(Intent.createChooser(send, "分享书签"))
-                                        }.onFailure { vm.announce("无法分享链接") }
-                                    },
-                                )
-                                if (!current.deleted) {
-                                    DropdownMenuItem(
-                                        text = { Text("重新抓取网页信息") },
-                                        leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
-                                        onClick = {
-                                            showMoreMenu = false
-                                            vm.refreshMetadata(current) { updated ->
-                                                item = updated
-                                                title.value = updated.title.orEmpty()
-                                                excerpt.value = updated.excerpt.orEmpty()
-                                                tagSelection = updated.tags.toSet()
-                                                collectionSelection = updated.collections.toSet()
-                                            }
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("移入回收站", color = MaterialTheme.colorScheme.error) },
-                                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                        onClick = {
-                                            showMoreMenu = false
-                                            confirmDelete = true
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-            )
-        },
-    ) { padding ->
-        val current = item
-        if (!loaded || current == null) {
-            Box(
-                Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(if (loaded) "条目不存在" else "加载中…")
+                }
+            } else {
+                LoadingIndicator(color = colors.primary)
             }
-            return@Scaffold
         }
+        return
+    }
 
+    val openInBrowser = {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(current.url)))
+        }.onFailure { vm.announce("无法打开链接") }
+        Unit
+    }
+    val copyLink = {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("url", current.url))
+        vm.announce("链接已复制")
+    }
+    val shareLink = {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, current.url)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(send, "分享书签"))
+        }.onFailure { vm.announce("无法分享链接") }
+        Unit
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.surface),
+    ) {
         Column(
             modifier = Modifier
-                .padding(padding)
                 .fillMaxSize()
                 .graphicsLayer { alpha = revealAlpha }
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(bottom = 112.dp),
         ) {
-            // 封面只在详情页出现：列表保持密度，一屏能看 8~10 条。
-            // 页面没有 og:image（如登录页 / 单页应用）或图片加载失败时，画占位封面。
-            // 与网格卡片的封面块接成共享元素转场（列表行没有封面，不参与配对）。
-            ItemCoverBox(
+            // 1. 沉浸式 Hero 封面 + 悬浮返回/菜单按钮
+            DetailHeroCover(
                 item = current,
+                showMoreMenu = showMoreMenu,
+                onBack = onBack,
+                onToggleMore = { showMoreMenu = it },
+                onOpenBrowser = openInBrowser,
+                onCopyLink = copyLink,
+                onShareLink = shareLink,
+                onEditUrl = { editUrlSheet = true },
+                onRefreshMetadata = {
+                    vm.refreshMetadata(current) { updated ->
+                        item = updated
+                        title.value = updated.title.orEmpty()
+                        excerpt.value = updated.excerpt.orEmpty()
+                        tagSelection = updated.tags.toSet()
+                        collectionSelection = updated.collections.toSet()
+                    }
+                    metaWatch++
+                },
+                onDelete = { confirmDelete = true },
+            )
+
+            // 2. 编辑式标题、摘要与抓取状态
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(MaterialTheme.shapes.large)
-                    .bookmarkSharedElement(
-                        itemId = current.id,
-                        element = BookmarkSharedElementKey.Element.Cover,
-                    ),
-            )
-            PageSectionHeader(
-                title = "网页信息",
-                note = if (current.deleted) "回收站中 · 恢复后可编辑" else "标题与摘要",
-            )
-            PageSurfaceCard {
-                Row(verticalAlignment = Alignment.Top) {
-                    // 列表行的图标飞到这里：详情页也有同一个视觉锚点，转场才有“同一张卡片”的感觉。
-                    FaviconBadge(
-                        item = current,
-                        size = 34.dp,
-                        modifier = Modifier.bookmarkSharedElement(
-                            itemId = current.id,
-                            element = BookmarkSharedElementKey.Element.Favicon,
-                        ),
-                    )
-                    Spacer(Modifier.width(11.dp))
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = title.value.ifBlank { "未设置标题" },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (title.value.isBlank()) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.bookmarkSharedElement(
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title.value.ifBlank { "未设置标题" },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (title.value.isBlank()) colors.onSurfaceVariant else colors.onSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .bookmarkSharedElement(
                                 itemId = current.id,
                                 element = BookmarkSharedElementKey.Element.Title,
                             ),
-                        )
-                        Text(
-                            text = excerpt.value.ifBlank { "暂无摘要或笔记" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val progress = metaProgress
-                        val failure = progress?.takeIf { !it.pending }?.lastError
-                        if (progress != null && progress.pending) {
+                    )
+                    if (!current.deleted) {
+                        Surface(
+                            onClick = { editInfoSheet = true },
+                            shape = CircleShape,
+                            color = colors.surfaceContainerHigh,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "编辑标题和摘要",
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = excerpt.value.ifBlank { "暂无摘要，可点击右上角编辑或重新抓取网页信息" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+
+                val progress = metaProgress
+                val failure = progress?.takeIf { !it.pending }?.lastError
+                if (progress != null && progress.pending) {
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.secondaryContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LoadingIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = colors.onSecondaryContainer,
+                            )
                             Text(
                                 text = "正在抓取网页信息…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSecondaryContainer,
                             )
-                        } else if (failure != null) {
+                        }
+                    }
+                } else if (failure != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = colors.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             Text(
                                 text = "抓取失败：$failure",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
+                                color = colors.onErrorContainer,
+                                modifier = Modifier.weight(1f),
                             )
-                        }
-                        // 没标题或上次失败时，把重试放在这里，而不是藏在 ⋮ 里
-                        if (!current.deleted && (title.value.isBlank() || failure != null)) {
-                            TextButton(
-                                contentPadding = PaddingValues(horizontal = 4.dp),
-                                onClick = {
-                                    vm.refreshMetadata(current) { updated ->
-                                        item = updated
-                                        title.value = updated.title.orEmpty()
-                                        excerpt.value = updated.excerpt.orEmpty()
-                                    }
-                                    metaWatch++
-                                },
-                            ) {
-                                Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (failure != null) "重新抓取" else "抓取网页信息")
+                            if (!current.deleted) {
+                                TextButton(
+                                    onClick = {
+                                        vm.refreshMetadata(current) { updated ->
+                                            item = updated
+                                            title.value = updated.title.orEmpty()
+                                            excerpt.value = updated.excerpt.orEmpty()
+                                        }
+                                        metaWatch++
+                                    },
+                                ) {
+                                    Text("重试", color = colors.onErrorContainer)
+                                }
                             }
                         }
                     }
-                    if (!current.deleted) {
-                        IconButton(onClick = { editInfoSheet = true }) {
-                            Icon(Icons.Default.Edit, contentDescription = "编辑标题和摘要")
+                } else if (!current.deleted && title.value.isBlank()) {
+                    FilledTonalButton(
+                        onClick = {
+                            vm.refreshMetadata(current) { updated ->
+                                item = updated
+                                title.value = updated.title.orEmpty()
+                                excerpt.value = updated.excerpt.orEmpty()
+                            }
+                            metaWatch++
+                        },
+                        shape = CircleShape,
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("抓取网页信息")
+                    }
+                }
+
+                // 3. M3E 连接式快捷操作与状态条
+                DetailActionButtonGroup(
+                    item = current,
+                    onToggleFavorite = {
+                        vm.setFavorite(current, !current.state.isFavorite) { item = it }
+                    },
+                    onToggleRead = {
+                        vm.setRead(current, !current.state.isRead) { item = it }
+                    },
+                    onOpenBrowser = openInBrowser,
+                    onCopyLink = copyLink,
+                )
+
+                // 4. 链接与收录元信息 Bento 卡
+                DetailUrlAndMetaCard(
+                    item = current,
+                    onEditUrl = if (!current.deleted) {
+                        { editUrlSheet = true }
+                    } else null,
+                )
+
+                // 5. 个人笔记卡片
+                if (!current.deleted) {
+                    DetailNoteCard(
+                        note = noteDraft.value,
+                        onNoteChange = { noteDraft.value = it },
+                        onSaveNote = {
+                            vm.setNote(current, noteDraft.value.trim().ifBlank { null }) {
+                                item = it
+                            }
+                        },
+                    )
+                }
+
+                // 6. 网页高亮引用
+                if (current.state.highlights.isNotEmpty()) {
+                    DetailSectionTitle(title = "网页高亮", badge = "${current.state.highlights.size} 条")
+                    current.state.highlights.forEach { highlight ->
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = colors.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .height(40.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.primary),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "“${highlight.quote}”",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    highlight.note?.let {
+                                        Text(
+                                            text = it,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(
+                                        text = relativeTime(highlight.at),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
-            PageSectionHeader(
-                title = "状态与笔记",
-                note = "字段级同步，不覆盖标题/摘要",
-            )
-            if (!current.deleted) {
-                PageSurfaceCard {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = current.state.isFavorite,
-                            onClick = {
-                                vm.setFavorite(current, !current.state.isFavorite) { item = it }
-                            },
-                            label = { Text("收藏") },
-                        )
-                        FilterChip(
-                            selected = current.state.isRead,
-                            onClick = {
-                                vm.setRead(current, !current.state.isRead) { item = it }
-                            },
-                            label = { Text("已读") },
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = noteDraft.value,
-                        onValueChange = { noteDraft.value = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("笔记") },
-                        placeholder = { Text("只对自己可见，和书签一起同步") },
-                        minLines = 2,
-                        maxLines = 5,
-                        shape = MaterialTheme.shapes.large,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(
-                            onClick = {
-                                vm.setNote(current, noteDraft.value.trim().ifBlank { null }) {
-                                    item = it
-                                }
-                            },
-                        ) { Text("保存笔记") }
-                    }
-                }
-            }
 
-            if (current.state.highlights.isNotEmpty()) {
-                PageSectionHeader(title = "高亮", note = "${current.state.highlights.size} 条")
-                current.state.highlights.forEach { highlight ->
-                    PageSurfaceCard {
-                        Text(
-                            text = "“${highlight.quote}”",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        highlight.note?.let {
-                            Spacer(Modifier.height(4.dp))
+                // 7. M3E 变形胶囊分类编辑器
+                DetailSectionTitle(
+                    title = "分类整理",
+                    badge = if (current.deleted) "恢复后可编辑" else "点击切换",
+                )
+                if (!current.deleted) {
+                    ChipEditor(
+                        label = "标签",
+                        valuePrefix = "#",
+                        options = remember(allTags) { allTags.map { it.first } },
+                        selected = tagSelection,
+                        onToggle = { tagSelection = tagSelection.toggle(it) },
+                        onCreate = { tagSelection += it },
+                        newLabel = "标签名",
+                    )
+                    ChipEditor(
+                        label = "收藏夹",
+                        valuePrefix = "",
+                        options = remember(allFolders) { allFolders.map { it.path } },
+                        selected = collectionSelection,
+                        onToggle = { collectionSelection = collectionSelection.toggle(it) },
+                        onCreate = { value -> Folder.normalize(value)?.let { collectionSelection += it } },
+                        newLabel = "名称（可用 / 分层，如 工作/前端）",
+                    )
+                } else {
+                    Surface(
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = colors.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("标签", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = tagSelection.takeIf { it.isNotEmpty() }
+                                    ?.joinToString(" · ") { "#$it" } ?: "无",
+                                color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text("收藏夹", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = collectionSelection.takeIf { it.isNotEmpty() }
+                                    ?.joinToString(" · ") ?: "无",
+                                color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
                             )
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = relativeTime(highlight.at),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }
+        }
 
-            PageSectionHeader(
-                title = "分类整理",
-                note = if (current.deleted) "恢复后可编辑" else "可多选",
-            )
-            if (!current.deleted) {
-                ChipEditor(
-                    label = "标签",
-                    valuePrefix = "#",
-                    options = remember(allTags) { allTags.map { it.first } },
-                    selected = tagSelection,
-                    onToggle = { tagSelection = tagSelection.toggle(it) },
-                    onCreate = { tagSelection += it },
-                    newLabel = "标签名",
-                )
-                ChipEditor(
-                    label = "收藏夹",
-                    valuePrefix = "",
-                    options = remember(allFolders) { allFolders.map { it.path } },
-                    selected = collectionSelection,
-                    onToggle = { collectionSelection = collectionSelection.toggle(it) },
-                    onCreate = { value -> Folder.normalize(value)?.let { collectionSelection += it } },
-                    newLabel = "名称（可用 / 分层，如 工作/前端）",
-                )
-            } else {
-                PageSurfaceCard {
-                    Text("标签", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = tagSelection.takeIf { it.isNotEmpty() }?.joinToString(" · ") { "#$it" } ?: "无",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text("收藏夹", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = collectionSelection.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "无",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-
-            PageSectionHeader(title = "原始链接")
-            PageSurfaceCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+        // 8. 底部悬浮主操作坞（保存 / 恢复）
+        Surface(
+            shape = CircleShape,
+            color = colors.surfaceContainerHigh,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!current.deleted) {
+                    Button(
+                        onClick = {
+                            vm.save(
+                                item = current,
+                                title = title.value,
+                                excerpt = excerpt.value,
+                                tags = tagSelection.toList(),
+                                collections = collectionSelection.toList(),
+                            )
+                            onBack()
+                        },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("保存修改")
+                    }
+                    FilledTonalButton(
+                        onClick = openInBrowser,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                    ) {
                         Icon(
-                            Icons.Default.Link,
+                            Icons.AutoMirrored.Filled.OpenInNew,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("链接地址", style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.weight(1f))
-                        if (!current.deleted) {
-                            IconButton(onClick = { editUrlSheet = true }) {
-                                Icon(
-                                    Icons.Default.Edit,
-                                    contentDescription = "修改链接",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        Text("打开网页")
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = current.url,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(current.url)),
-                                )
-                            }
-                        }) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("浏览器打开")
-                        }
-                        OutlinedButton(onClick = {
-                            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                            clipboard?.setPrimaryClip(ClipData.newPlainText("url", current.url))
-                            vm.announce("链接已复制")
-                        }) {
-                            Icon(
-                                Icons.Default.ContentCopy,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("复制链接")
-                        }
+                } else {
+                    Button(
+                        onClick = { confirmRestore = true },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                    ) {
+                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("恢复这条收藏")
                     }
+                }
             }
-
-            PageSurfaceCard {
-                Text("收录信息", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "来源 ${current.source} · 设备 ${current.device.ifBlank { "?" }}\n" +
-                        "更新于 ${current.updatedAt}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
         }
     }
 
@@ -580,51 +553,50 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
         )
     }
 
-    if (editUrlSheet && item != null) {
+    if (editUrlSheet) {
         TextInputSheet(
             title = "修改链接",
             label = "网页 URL",
-            initial = item!!.url,
+            initial = current.url,
             confirm = "更新链接",
             supportingText = "修改链接后会重新识别网页；如果链接身份变化，旧书签会被替换。",
             placeholder = "https://example.com",
             onDismiss = { editUrlSheet = false },
             onConfirm = { url ->
                 editUrlSheet = false
-                vm.updateUrl(item!!, url)
+                vm.updateUrl(current, url)
                 onBack()
             },
         )
     }
 
-    val dialogItem = item
-    if (confirmDelete && dialogItem != null) {
+    if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("移入回收站？") },
             text = {
-                Text("「${dialogItem.title ?: dialogItem.host}」会从书签列表中移除。你可以在收藏夹页的回收站中恢复；同步后也会在其他设备生效。")
+                Text("「${current.title ?: current.host}」会从书签列表中移除。你可以在回收站中恢复；同步后也会在其他设备生效。")
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    vm.deleteWithUndo(listOf(dialogItem))
+                    vm.deleteWithUndo(listOf(current))
                     onBack()
-                }) { Text("移入回收站", color = MaterialTheme.colorScheme.error) }
+                }) { Text("移入回收站", color = colors.error) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
         )
     }
 
-    if (confirmRestore && dialogItem != null) {
+    if (confirmRestore) {
         AlertDialog(
             onDismissRequest = { confirmRestore = false },
             title = { Text("恢复这条收藏？") },
-            text = { Text("「${dialogItem.title ?: dialogItem.host}」会重新出现在书签列表和原收藏夹中。") },
+            text = { Text("「${current.title ?: current.host}」会重新出现在书签列表和原收藏夹中。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmRestore = false
-                    vm.setDeleted(dialogItem, deleted = false)
+                    vm.setDeleted(current, deleted = false)
                     onBack()
                 }) { Text("恢复收藏") }
             },
@@ -633,9 +605,471 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
     }
 }
 
-/**
- * 标签 / 收藏夹的 chip 多选编辑器：点选已有的，要新建的走「+ 新建」底部弹层。
- */
+@Composable
+private fun DetailHeroCover(
+    item: Item,
+    showMoreMenu: Boolean,
+    onBack: () -> Unit,
+    onToggleMore: (Boolean) -> Unit,
+    onOpenBrowser: () -> Unit,
+    onCopyLink: () -> Unit,
+    onShareLink: () -> Unit,
+    onEditUrl: () -> Unit,
+    onRefreshMetadata: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(268.dp)
+            .clip(
+                MaterialTheme.shapes.extraLarge.copy(
+                    topStart = androidx.compose.foundation.shape.CornerSize(0.dp),
+                    topEnd = androidx.compose.foundation.shape.CornerSize(0.dp),
+                ),
+            )
+            .bookmarkSharedElement(
+                itemId = item.id,
+                element = BookmarkSharedElementKey.Element.Cover,
+            ),
+    ) {
+        ItemCoverBox(
+            item = item,
+            modifier = Modifier.fillMaxSize(),
+            faviconSize = 54.dp,
+            showHost = false,
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.34f),
+                        0.38f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.72f),
+                    ),
+                ),
+        )
+        // 顶部悬浮返回与更多操作按钮
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                onClick = onBack,
+                shape = CircleShape,
+                color = colors.surface.copy(alpha = 0.86f),
+                modifier = Modifier.size(42.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            Box {
+                Surface(
+                    onClick = { onToggleMore(true) },
+                    shape = CircleShape,
+                    color = colors.surface.copy(alpha = 0.86f),
+                    modifier = Modifier.size(42.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "更多操作",
+                            tint = colors.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showMoreMenu,
+                    onDismissRequest = { onToggleMore(false) },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("浏览器打开") },
+                        leadingIcon = {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                        },
+                        onClick = {
+                            onToggleMore(false)
+                            onOpenBrowser()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("复制链接") },
+                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                        onClick = {
+                            onToggleMore(false)
+                            onCopyLink()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("分享链接") },
+                        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                        onClick = {
+                            onToggleMore(false)
+                            onShareLink()
+                        },
+                    )
+                    if (!item.deleted) {
+                        DropdownMenuItem(
+                            text = { Text("修改链接") },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = {
+                                onToggleMore(false)
+                                onEditUrl()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("重新抓取网页信息") },
+                            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                            onClick = {
+                                onToggleMore(false)
+                                onRefreshMetadata()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("移入回收站", color = colors.error) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Delete, contentDescription = null, tint = colors.error)
+                            },
+                            onClick = {
+                                onToggleMore(false)
+                                onDelete()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 封面底部身份徽章：Favicon + 域名 + 回收站/失效提示
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FaviconBadge(
+                item = item,
+                size = 42.dp,
+                modifier = Modifier.bookmarkSharedElement(
+                    itemId = item.id,
+                    element = BookmarkSharedElementKey.Element.Favicon,
+                ),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = item.host,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (item.deleted) "位于回收站" else "保存于 ${formatDay(item.createdAt)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.80f),
+                )
+            }
+            if (item.linkHealth == io.xflow.data.meta.LinkHealth.BROKEN.code) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.errorContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LinkOff,
+                            contentDescription = null,
+                            tint = colors.onErrorContainer,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "可能失效",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onErrorContainer,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DetailActionButtonGroup(
+    item: Item,
+    onToggleFavorite: () -> Unit,
+    onToggleRead: () -> Unit,
+    onOpenBrowser: () -> Unit,
+    onCopyLink: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val toggleColors = ToggleButtonDefaults.colors(
+        containerColor = colors.surfaceContainerHigh,
+        contentColor = colors.onSurfaceVariant,
+        checkedContainerColor = colors.primaryContainer,
+        checkedContentColor = colors.onPrimaryContainer,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        if (!item.deleted) {
+            ToggleButton(
+                checked = item.state.isFavorite,
+                onCheckedChange = { onToggleFavorite() },
+                shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                colors = toggleColors,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = if (item.state.isFavorite) Icons.Default.Star else Icons.Outlined.StarOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(if (item.state.isFavorite) "已收藏" else "收藏", maxLines = 1)
+            }
+            ToggleButton(
+                checked = item.state.isRead,
+                onCheckedChange = { onToggleRead() },
+                shapes = ButtonGroupDefaults.connectedMiddleButtonShapes(),
+                colors = toggleColors,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DoneAll,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(if (item.state.isRead) "已读" else "未读", maxLines = 1)
+            }
+            ToggleButton(
+                checked = false,
+                onCheckedChange = { onCopyLink() },
+                shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                colors = toggleColors,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text("复制", maxLines = 1)
+            }
+        } else {
+            FilledTonalButton(
+                onClick = onOpenBrowser,
+                shape = CircleShape,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("浏览器打开")
+            }
+            FilledTonalButton(
+                onClick = onCopyLink,
+                shape = CircleShape,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("复制链接")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailUrlAndMetaCard(
+    item: Item,
+    onEditUrl: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = colors.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(colors.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Link,
+                        contentDescription = null,
+                        tint = colors.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "原始链接与来源",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onEditUrl != null) {
+                    IconButton(onClick = onEditUrl, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "修改链接",
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = item.url,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MetaPill(text = "来源 ${item.source}")
+                MetaPill(text = "设备 ${item.device.ifBlank { "?" }}")
+                MetaPill(text = relativeTime(item.updatedAt).ifBlank { "刚刚更新" })
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetaPill(text: String) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun DetailNoteCard(
+    note: String,
+    onNoteChange: (String) -> Unit,
+    onSaveNote: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = colors.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "个人笔记",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "字段级同步",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            OutlinedTextField(
+                value = note,
+                onValueChange = onNoteChange,
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("记录想法或摘录，仅自己可见…") },
+                minLines = 2,
+                maxLines = 6,
+                shape = MaterialTheme.shapes.large,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                FilledTonalButton(
+                    onClick = onSaveNote,
+                    shape = CircleShape,
+                    contentPadding = ButtonDefaults.ContentPadding,
+                ) {
+                    Text("保存笔记")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailSectionTitle(title: String, badge: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = badge,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** M3E 变形胶囊标签 / 收藏夹多选编辑器。 */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ChipEditor(
     label: String,
@@ -647,44 +1081,80 @@ internal fun ChipEditor(
     newLabel: String,
 ) {
     var showNewDialog by remember { mutableStateOf(false) }
-    // (options + selected).distinct().sorted() 一次算好：每次重组都重算就是 3 个临时 List
     val chips = remember(options, selected) { (options + selected).distinct().sorted() }
+    val colors = MaterialTheme.colorScheme
+    val toggleColors = ToggleButtonDefaults.colors(
+        containerColor = colors.surfaceContainerHigh,
+        contentColor = colors.onSurfaceVariant,
+        checkedContainerColor = colors.primary,
+        checkedContentColor = colors.onPrimary,
+    )
 
-    PageSurfaceCard {
-        Text(label, style = MaterialTheme.typography.titleMedium)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = colors.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            chips.forEach { value ->
-                val isSelected = value in selected
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onToggle(value) },
-                    leadingIcon = if (isSelected) {
-                        {
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(FilterChipDefaults.IconSize),
-                            )
-                        }
-                    } else null,
-                    label = { Text("$valuePrefix$value") },
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = if (label == "收藏夹") {
+                        Icons.Default.Folder
+                    } else {
+                        Icons.AutoMirrored.Filled.Label
+                    },
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
-            FilterChip(
-                selected = false,
-                onClick = { showNewDialog = true },
-                leadingIcon = {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                chips.forEach { value ->
+                    val isSelected = value in selected
+                    ToggleButton(
+                        checked = isSelected,
+                        onCheckedChange = { onToggle(value) },
+                        shapes = pillToggleShapes(),
+                        colors = toggleColors,
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text("$valuePrefix$value", maxLines = 1)
+                    }
+                }
+                FilledTonalButton(
+                    onClick = { showNewDialog = true },
+                    shape = CircleShape,
+                ) {
                     Icon(
-                        Icons.Default.Add,
+                        imageVector = Icons.Default.Add,
                         contentDescription = null,
-                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                        modifier = Modifier.size(16.dp),
                     )
-                },
-                label = { Text("新建") },
-            )
+                    Spacer(Modifier.width(4.dp))
+                    Text("新建")
+                }
+            }
         }
     }
 

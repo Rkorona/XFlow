@@ -1,44 +1,59 @@
 package io.xflow.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumFlexibleTopAppBar
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,15 +61,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.xflow.data.Folder
 
-// 收藏夹根页：树状浏览、单个管理和批量管理。
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+/**
+ * M3E 收藏夹根页：
+ * Expressive 顶部栏 + Bento 概览枢纽（目录数 / 未分类 / 回收站）+ 分段树形目录 + 底部悬浮批量操作栏。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun CollectionsScreen(
     vm: AppViewModel,
@@ -64,6 +82,8 @@ internal fun CollectionsScreen(
 ) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     val unfiledCount by vm.unfiledCount.collectAsStateWithLifecycle()
+    val deletedCount by vm.deletedCount.collectAsStateWithLifecycle()
+
     var showNewDialog by remember { mutableStateOf(false) }
     var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var menuFor by remember { mutableStateOf<Folder?>(null) }
@@ -75,7 +95,6 @@ internal fun CollectionsScreen(
     var selectedFolderIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val tree = remember(folders) { folderTree(folders) }
-    /** 列表项动画统一用 token 里的档位，不跟 LazyList 默认弹簧混。 */
     val motion = XFlowMotion.specs
     val itemEnter = motion.itemEnter()
     val itemExit = motion.itemExit()
@@ -84,7 +103,6 @@ internal fun CollectionsScreen(
     val rows = remember(tree, expandedIds) {
         flattenFolderTree(tree.childrenByParent, expandedIds)
     }
-    /** 没有收藏夹但还有未分类条目时，列表要能显示那一行，不能走空状态。 */
     val showList = rows.isNotEmpty() || unfiledCount > 0
     val selectedFolders = remember(folders, selectedFolderIds) {
         folders.filter { it.id in selectedFolderIds }
@@ -105,124 +123,98 @@ internal fun CollectionsScreen(
 
     BackHandler(enabled = selectionMode) { leaveSelectionMode() }
 
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            MediumFlexibleTopAppBar(
-                title = { Text(if (selectionMode) "已选择 ${selectedFolders.size} 个" else "收藏夹") },
-                subtitle = {
-                    Text(
-                        text = if (selectionMode) "选择要批量管理的收藏夹"
-                        else if (roots.isEmpty()) "支持嵌套子收藏夹与网页书签"
-                        else "${roots.size} 个收藏夹 · 长按管理 / 可批量选择",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                actions = {
-                    if (selectionMode) {
-                        IconButton(onClick = {
-                            selectedFolderIds = if (selectedFolderIds.size == rows.size) {
-                                emptySet()
-                            } else rows.map { it.folder.id }.toSet()
-                        }) {
-                            Icon(Icons.Default.SelectAll, contentDescription = "全选可见收藏夹")
-                        }
-                        IconButton(
-                            enabled = selectedFolders.isNotEmpty(),
-                            onClick = { confirmDeleteMany = true },
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = "批量删除")
-                        }
-                        IconButton(onClick = ::leaveSelectionMode) {
-                            Icon(Icons.Default.Close, contentDescription = "取消选择")
-                        }
-                    } else {
-                        IconButton(onClick = { selectionMode = true }) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = "选择收藏夹")
-                        }
-                        IconButton(onClick = onOpenTrash) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "回收站")
-                        }
-                        IconButton(onClick = { showNewDialog = true }) {
-                            Icon(Icons.Default.Add, contentDescription = "新建收藏夹")
-                        }
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-            )
-        },
-    ) { padding ->
-        if (!showList) {
-            Box(
-                modifier = Modifier.padding(padding).fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Surface(
-                        shape = MaterialTheme.shapes.extraLarge,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.size(64.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Folder,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(30.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Text("还没有收藏夹", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "用右上角 + 新建，或从首页多选书签后「加入收藏夹」",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.surface),
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 136.dp),
+        ) {
+            item(key = "collections_top_bar") {
+                CollectionsTopHeader(
+                    rootCount = roots.size,
+                    totalCount = folders.size,
+                    selectionMode = selectionMode,
+                    selectedCount = selectedFolders.size,
+                    onEnterSelection = { selectionMode = true },
+                    onLeaveSelection = ::leaveSelectionMode,
+                    onNewFolder = { showNewDialog = true },
+                )
+            }
+
+            if (!selectionMode) {
+                item(key = "collections_bento") {
+                    CollectionsBentoHub(
+                        rootCount = roots.size,
+                        totalFolderCount = folders.size,
+                        unfiledCount = unfiledCount,
+                        trashCount = deletedCount,
+                        onOpenUnfiled = onOpenUnfiled,
+                        onOpenTrash = onOpenTrash,
                     )
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.padding(padding).fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item(key = "collections_heading") {
-                    PageSectionHeader(
-                        title = if (selectionMode) "选择收藏夹" else "你的收藏夹",
-                        note = if (selectionMode) "${selectedFolders.size} 已选" else "长按管理",
-                    )
+
+            if (!showList) {
+                item(key = "collections_empty") {
+                    CollectionsEmptyState(onNewFolder = { showNewDialog = true })
                 }
-                // 未分类是虚拟收藏夹：不建真的收藏夹、不写 collections.json，
-                // 只把「collections 为空」的条目聚合起来，点进去就是首页的 is:unfiled 筛选。
-                // 批量选择收藏夹时藏起来：它不是可选中/可删的收藏夹。
-                if (unfiledCount > 0 && !selectionMode) {
-                    item(key = "unfiled_row") {
-                        UnfiledRow(count = unfiledCount, onClick = onOpenUnfiled)
+            } else {
+                item(key = "collections_heading") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (selectionMode) "选择要管理的收藏夹" else "目录结构",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                text = if (selectionMode) {
+                                    "已选 ${selectedFolders.size}"
+                                } else {
+                                    "长按更多操作"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 }
+
                 itemsIndexed(rows, key = { _, row -> row.folder.id }) { index, row ->
                     val folder = row.folder
                     val hasChildren = folder.id in tree.parentIds
                     val expanded = folder.id in expandedIds
                     val selected = folder.id in selectedFolderIds
-                    Box {
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp, vertical = 3.dp)
+                            .animateItem(
+                                fadeInSpec = itemEnter,
+                                placementSpec = itemPlacement,
+                                fadeOutSpec = itemExit,
+                            ),
+                    ) {
                         FolderSegmentedRow(
                             folder = folder,
                             depth = row.depth,
                             index = index,
                             totalCount = rows.size,
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = itemEnter,
-                                placementSpec = itemPlacement,
-                                fadeOutSpec = itemExit,
-                            ),
                             selected = selected,
                             onClick = {
                                 if (selectionMode) toggleSelection(folder.id)
@@ -242,8 +234,11 @@ internal fun CollectionsScreen(
                             } else if (hasChildren) {
                                 {
                                     IconButton(onClick = {
-                                        expandedIds = if (expanded) expandedIds - folder.id
-                                        else expandedIds + folder.id
+                                        expandedIds = if (expanded) {
+                                            expandedIds - folder.id
+                                        } else {
+                                            expandedIds + folder.id
+                                        }
                                     }) {
                                         ExpandChevron(expanded = expanded)
                                     }
@@ -268,6 +263,68 @@ internal fun CollectionsScreen(
                                 },
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // 批量选择模式底部悬浮操作坞
+        AnimatedVisibility(
+            visible = selectionMode,
+            enter = slideInVertically(motion.spatial()) { it } + fadeIn(motion.fade()),
+            exit = slideOutVertically(motion.spatialFast()) { it } + fadeOut(motion.fadeFast()),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = colors.surfaceContainerHigh,
+                shadowElevation = 6.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            selectedFolderIds = if (selectedFolderIds.size == rows.size) {
+                                emptySet()
+                            } else {
+                                rows.map { it.folder.id }.toSet()
+                            }
+                        },
+                        shape = CircleShape,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SelectAll,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (selectedFolderIds.size == rows.size && rows.isNotEmpty()) "全不选" else "全选")
+                    }
+                    Button(
+                        onClick = { confirmDeleteMany = true },
+                        enabled = selectedFolders.isNotEmpty(),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.error,
+                            contentColor = colors.onError,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("删除 (${selectedFolders.size})")
+                    }
+                    IconButton(onClick = ::leaveSelectionMode) {
+                        Icon(Icons.Default.Close, contentDescription = "退出多选")
                     }
                 }
             }
@@ -349,7 +406,303 @@ internal fun CollectionsScreen(
     }
 }
 
-/** 收藏夹行上的操作菜单（长按触发）：重命名 / 删除。 */
+@Composable
+private fun CollectionsTopHeader(
+    rootCount: Int,
+    totalCount: Int,
+    selectionMode: Boolean,
+    selectedCount: Int,
+    onEnterSelection: () -> Unit,
+    onLeaveSelection: () -> Unit,
+    onNewFolder: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (selectionMode) "批量管理" else "收藏夹",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = when {
+                    selectionMode -> "已选择 $selectedCount 个收藏夹"
+                    totalCount == 0 -> "支持多级嵌套目录整理"
+                    else -> "$rootCount 个顶级目录 · 共 $totalCount 个收藏夹"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selectionMode) {
+                FilledTonalButton(
+                    onClick = onLeaveSelection,
+                    shape = CircleShape,
+                ) {
+                    Text("完成")
+                }
+            } else {
+                if (totalCount > 0) {
+                    FilledTonalIconButton(onClick = onEnterSelection) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = "批量选择收藏夹")
+                    }
+                }
+                FilledIconButton(
+                    onClick = onNewFolder,
+                    shape = MaterialTheme.shapes.large,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "新建收藏夹")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionsBentoHub(
+    rootCount: Int,
+    totalFolderCount: Int,
+    unfiledCount: Int,
+    trashCount: Int,
+    onOpenUnfiled: () -> Unit,
+    onOpenTrash: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .height(142.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // 左侧主卡：目录数量总览
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = colors.primaryContainer,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(colors.onPrimaryContainer.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = colors.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = totalFolderCount.toString(),
+                            style = MaterialTheme.typography.displaySmall,
+                            color = colors.onPrimaryContainer,
+                        )
+                        Text(
+                            text = "个目录",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.8f),
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                    Text(
+                        text = "$rootCount 个顶级分类",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onPrimaryContainer.copy(alpha = 0.78f),
+                    )
+                }
+            }
+        }
+
+        // 右侧：未分类快捷卡 + 回收站快捷卡
+        Column(
+            modifier = Modifier
+                .weight(1.05f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                onClick = onOpenUnfiled,
+                shape = MaterialTheme.shapes.large,
+                color = if (unfiledCount > 0) colors.tertiaryContainer else colors.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Inbox,
+                        contentDescription = null,
+                        tint = if (unfiledCount > 0) colors.onTertiaryContainer else colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "未分类",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (unfiledCount > 0) colors.onTertiaryContainer else colors.onSurface,
+                        )
+                        Text(
+                            text = if (unfiledCount > 0) "$unfiledCount 条待整理" else "已全部归类",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (unfiledCount > 0) {
+                                colors.onTertiaryContainer.copy(alpha = 0.82f)
+                            } else {
+                                colors.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = if (unfiledCount > 0) colors.onTertiaryContainer else colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onOpenTrash,
+                shape = MaterialTheme.shapes.large,
+                color = if (trashCount > 0) {
+                    colors.errorContainer.copy(alpha = 0.72f)
+                } else {
+                    colors.surfaceContainerHigh
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = null,
+                        tint = if (trashCount > 0) colors.error else colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "回收站",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (trashCount > 0) colors.onErrorContainer else colors.onSurface,
+                        )
+                        Text(
+                            text = if (trashCount > 0) "$trashCount 条可恢复" else "暂无删除条目",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (trashCount > 0) {
+                                colors.onErrorContainer.copy(alpha = 0.82f)
+                            } else {
+                                colors.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = if (trashCount > 0) colors.onErrorContainer else colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionsEmptyState(onNewFolder: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = colors.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 20.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(MaterialTheme.shapes.extraLarge)
+                    .background(colors.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Folder,
+                    contentDescription = null,
+                    tint = colors.onSecondaryContainer,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "还没有收藏夹",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "用目录把网页按主题、项目或学习路径归档，支持多级嵌套。",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            Button(onClick = onNewFolder, shape = CircleShape) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("新建收藏夹")
+            }
+        }
+    }
+}
+
+/** 收藏夹行上的操作菜单（长按触发）：重命名 / 移动 / 删除。 */
 @Composable
 internal fun FolderActionsMenu(
     expanded: Boolean,
@@ -380,13 +733,6 @@ internal fun FolderActionsMenu(
 /** 展平后的树节点：[folder] 加上它在树里的 [depth]（0 = 顶级）。 */
 internal data class FolderRow(val folder: Folder, val depth: Int)
 
-/**
- * 收藏夹根页顶部的「未分类」伪收藏夹。
- *
- * 它不是一条真的收藏夹记录：没有 id、没有 path、不进 `collections.json`，
- * 只是「`collections` 为空」的条目计数。点进去就是首页的 `is:unfiled` 筛选，
- * 在那里可以多选 → 「加入收藏夹」，条目一旦进收藏夹就自动离开这个视图。
- */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun UnfiledRow(count: Int, onClick: () -> Unit) {
@@ -420,7 +766,7 @@ internal fun UnfiledRow(count: Int, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Icon(
-                    Icons.Default.KeyboardArrowRight,
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
