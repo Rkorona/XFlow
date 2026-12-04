@@ -154,18 +154,20 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
      */
     internal val homeListState = androidx.compose.foundation.lazy.LazyListState()
 
-    /** 换排序等于换了结果集，回第一页（与换筛选同理）。 */
+    /** 换排序只重置分页条数，保持当前滚动位置不跳回全页顶部。 */
     internal fun setHomeSortMode(mode: HomeSortMode) {
         if (_homeSortMode.value == mode) return
         _homeSortMode.value = mode
-        resetHomePaging()
+        resetHomePaging(scrollToTop = false)
     }
 
-    /** 结果集变了：分页回第一页，并（在能拿到布局时）滚回顶部。 */
-    internal fun resetHomePaging() {
+    /** 结果集变了：分页回第一页，按需滚回顶部。 */
+    internal fun resetHomePaging(scrollToTop: Boolean = true) {
         _homeVisibleCount.value = HOME_PAGE_SIZE
-        viewModelScope.launch {
-            runCatching { homeListState.scrollToItem(0) }
+        if (scrollToTop) {
+            viewModelScope.launch {
+                runCatching { homeListState.scrollToItem(0) }
+            }
         }
     }
 

@@ -1,54 +1,50 @@
 package io.xflow.ui
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
@@ -56,15 +52,17 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Inbox
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -72,7 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
-import androidx.compose.material3.carousel.HorizontalUncontainedCarousel
+import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
 import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -83,13 +81,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.xflow.data.Item
 
 /** 首页排序方式。 */
@@ -106,8 +105,10 @@ internal enum class HomeLayoutMode {
     GRID,
 }
 
+/** M3E 顶部品牌栏：左侧品牌标识，右侧同步状态胶囊（同步中展示 M3E 变形加载器）与头像入口。 */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun DashboardBrandHeader(
+internal fun DashboardTopBar(
     syncing: Boolean,
     configured: Boolean,
     syncLabel: String,
@@ -122,11 +123,14 @@ internal fun DashboardBrandHeader(
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(38.dp)
+                    .clip(MaterialTheme.shapes.medium)
                     .background(Brush.linearGradient(listOf(colors.primary, colors.tertiary))),
                 contentAlignment = Alignment.Center,
             ) {
@@ -137,18 +141,23 @@ internal fun DashboardBrandHeader(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            Spacer(Modifier.width(9.dp))
-            Text(
-                text = "XFlow",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp,
-            )
+            Column {
+                Text(
+                    text = "XFlow",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "个人收藏空间",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
         }
         Spacer(Modifier.weight(1f))
         Surface(
             shape = CircleShape,
-            color = colors.surfaceContainerHigh,
+            color = if (syncFailed) colors.errorContainer else colors.surfaceContainerHigh,
             modifier = Modifier
                 .padding(end = 8.dp)
                 .clip(CircleShape)
@@ -158,27 +167,34 @@ internal fun DashboardBrandHeader(
                 ),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                syncing -> colors.tertiary
-                                !configured -> colors.outline
-                                syncFailed -> colors.error
-                                else -> Color(0xFF2D9D78)
-                            },
-                        ),
-                )
+                if (syncing) {
+                    LoadingIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = colors.primary,
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    !configured -> colors.outline
+                                    syncFailed -> colors.error
+                                    else -> Color(0xFF2D9D78)
+                                },
+                            ),
+                    )
+                }
                 Text(
                     text = syncLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (syncFailed) colors.onErrorContainer else colors.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
         }
@@ -187,178 +203,318 @@ internal fun DashboardBrandHeader(
 }
 
 /**
- * 未配置仓库时的首页提示。
- *
- * 之前首页只有一个「本地模式」小点：新用户不知道书签没有跨设备、也不知道去哪配置。
- * 这里把「现在只在本机 / 会失去什么 / 去哪配」一次说清楚。
+ * M3E 现代 Bento 概览枢纽：
+ * 左侧主卡（primaryContainer）突出总收藏量与快捷入口，
+ * 右侧两层功能卡（收藏夹 + 标签/回收站）形成不对称的 Expressive 视觉节奏。
  */
 @Composable
-internal fun DashboardSetupBanner(onConfigure: () -> Unit) {
+internal fun DashboardBentoHub(
+    totalCount: Int,
+    unfiledCount: Int,
+    folderCount: Int,
+    tagCount: Int,
+    trashCount: Int,
+    configured: Boolean,
+    onAll: () -> Unit,
+    onUnfiled: () -> Unit,
+    onCollections: () -> Unit,
+    onTags: () -> Unit,
+    onTrash: () -> Unit,
+    onConfigure: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = colors.tertiaryContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 22.dp, vertical = 5.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Default.CloudOff,
-                contentDescription = null,
-                tint = colors.onTertiaryContainer,
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "还没连接 GitHub",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.onTertiaryContainer,
-                )
-                Text(
-                    text = "书签现在只存在这台设备；配置私有仓库后才能跨设备同步、换机恢复。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onTertiaryContainer.copy(alpha = 0.82f),
-                )
-            }
-            TextButton(onClick = onConfigure) {
-                Text("去配置", color = colors.onTertiaryContainer)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun DashboardIntro(total: Int) {
     Column(
-        modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 15.dp, bottom = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = "YOUR PERSONAL LIBRARY",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.5.sp,
-        )
-        Spacer(Modifier.height(7.dp))
-        Text(
-            text = "收藏空间",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-1).sp,
-        )
-        Spacer(Modifier.height(5.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "$total 条网页收藏",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 9.dp)
-                    .size(3.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.outlineVariant),
-            )
-            Text(
-                text = "好内容，随时重新发现",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (!configured) {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = colors.tertiaryContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(colors.onTertiaryContainer.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudOff,
+                            contentDescription = null,
+                            tint = colors.onTertiaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "尚未连接 GitHub 同步",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onTertiaryContainer,
+                        )
+                        Text(
+                            text = "配置私有仓库后即可跨设备同步与备份",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onTertiaryContainer.copy(alpha = 0.85f),
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onConfigure,
+                        shape = CircleShape,
+                    ) {
+                        Text("去配置")
+                    }
+                }
+            }
         }
-    }
-}
 
-/** 最近搜索：只在本机存，点一下重新填入查询。 */
-/** 首页快捷状态筛选：收藏 / 未读。 */
-@Composable
-internal fun DashboardStateFilters(
-    favorite: Boolean,
-    unread: Boolean,
-    broken: Boolean,
-    onToggleFavorite: () -> Unit,
-    onToggleUnread: () -> Unit,
-    onToggleBroken: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 22.dp, end = 22.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FilterChip(
-            selected = favorite,
-            onClick = onToggleFavorite,
-            label = { Text("收藏") },
-        )
-        FilterChip(
-            selected = unread,
-            onClick = onToggleUnread,
-            label = { Text("未读") },
-        )
-        FilterChip(
-            selected = broken,
-            onClick = onToggleBroken,
-            label = { Text("失效") },
-        )
-    }
-}
-
-@Composable
-internal fun DashboardRecentSearches(
-    searches: List<String>,
-    onPick: (String) -> Unit,
-    onClear: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 22.dp, end = 14.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = "最近",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Row(
             modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxWidth()
+                .height(156.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            searches.forEach { search ->
-                FilterChip(
-                    selected = false,
-                    onClick = { onPick(search) },
-                    label = {
+            // 左侧主卡：Expressive 大数字 + 未分类快捷胶囊
+            Surface(
+                onClick = onAll,
+                shape = MaterialTheme.shapes.extraLarge,
+                color = colors.primaryContainer,
+                modifier = Modifier
+                    .weight(1.12f)
+                    .fillMaxHeight(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Text(
-                            text = search,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = "全部收藏",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.85f),
+                            fontWeight = FontWeight.SemiBold,
                         )
-                    },
-                )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = colors.onPrimaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = totalCount.toString(),
+                            style = MaterialTheme.typography.displaySmall,
+                            color = colors.onPrimaryContainer,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "条",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.8f),
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+
+                    if (unfiledCount > 0) {
+                        Surface(
+                            onClick = onUnfiled,
+                            shape = CircleShape,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.12f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Inbox,
+                                    contentDescription = null,
+                                    tint = colors.onPrimaryContainer,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "未分类 $unfiledCount",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onPrimaryContainer,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "已全部归类",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.75f),
+                        )
+                    }
+                }
+            }
+
+            // 右侧两层功能卡：收藏夹 + (标签 / 回收站)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    onClick = onCollections,
+                    shape = MaterialTheme.shapes.large,
+                    color = colors.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "收藏夹",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.onSurface,
+                            )
+                            Text(
+                                text = "$folderCount 个目录",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.secondaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = colors.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    BentoMiniTile(
+                        icon = Icons.Default.Label,
+                        label = "标签",
+                        count = tagCount,
+                        containerColor = colors.surfaceContainerHigh,
+                        contentColor = colors.onSurface,
+                        accentColor = colors.primary,
+                        onClick = onTags,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                    BentoMiniTile(
+                        icon = Icons.Outlined.DeleteOutline,
+                        label = "回收站",
+                        count = trashCount,
+                        containerColor = if (trashCount > 0) {
+                            colors.errorContainer.copy(alpha = 0.72f)
+                        } else {
+                            colors.surfaceContainerHigh
+                        },
+                        contentColor = if (trashCount > 0) colors.onErrorContainer else colors.onSurface,
+                        accentColor = if (trashCount > 0) colors.error else colors.onSurfaceVariant,
+                        onClick = onTrash,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
             }
         }
-        IconButton(onClick = onClear) {
-            Icon(
-                imageVector = Icons.Default.Close,
-                contentDescription = "清空最近搜索",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+    }
+}
+
+@Composable
+private fun BentoMiniTile(
+    icon: ImageVector,
+    label: String,
+    count: Int,
+    containerColor: Color,
+    contentColor: Color,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        color = containerColor,
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor,
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor.copy(alpha = 0.88f),
+                maxLines = 1,
             )
         }
     }
 }
 
+/**
+ * M3E 搜索胶囊 + Expressive 添加按钮（CollectionScreen 也会复用此组件）。
+ */
 @Composable
 internal fun DashboardSearchRow(
     query: String,
@@ -369,23 +525,21 @@ internal fun DashboardSearchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 22.dp, end = 22.dp, top = 17.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Surface(
             modifier = Modifier
                 .weight(1f)
-                .height(50.dp),
-            shape = RoundedCornerShape(17.dp),
-            color = colors.surface,
-            shadowElevation = 1.dp,
+                .height(54.dp),
+            shape = CircleShape,
+            color = colors.surfaceContainerHigh,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(1.dp, colors.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(17.dp))
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -394,31 +548,29 @@ internal fun DashboardSearchRow(
                     tint = colors.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
                 BasicTextField(
                     value = query,
                     onValueChange = onQueryChange,
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    textStyle = TextStyle(
-                        color = colors.onSurface,
-                        fontSize = 14.sp,
-                    ),
+                    cursorBrush = SolidColor(colors.primary),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
                     decorationBox = { innerTextField ->
-                        Box {
+                        Box(contentAlignment = Alignment.CenterStart) {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = "搜索；支持 #标签 site: folder:",
+                                    text = "搜索书签、#标签、site:、folder:",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.onSurfaceVariant.copy(alpha = 0.68f),
+                                    color = colors.onSurfaceVariant.copy(alpha = 0.72f),
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             innerTextField()
                         }
                     },
                 )
-                // 清空按钮以前是硬出现/硬消失，输入框右侧会“__1px”。
                 AnimatedVisibility(
                     visible = query.isNotEmpty(),
                     enter = fadeIn(XFlowMotion.specs.fadeFast()) +
@@ -426,201 +578,150 @@ internal fun DashboardSearchRow(
                     exit = fadeOut(XFlowMotion.specs.fadeFast()) +
                         scaleOut(targetScale = 0.7f, animationSpec = XFlowMotion.specs.spatialFast()),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "清空搜索",
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .clickable { onQueryChange("") },
-                    )
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "清空搜索",
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
         FilledIconButton(
             onClick = onAdd,
-            modifier = Modifier.size(50.dp),
-            shape = RoundedCornerShape(17.dp),
+            modifier = Modifier.size(54.dp),
+            shape = MaterialTheme.shapes.large,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = colors.primary,
+                contentColor = colors.onPrimary,
+            ),
         ) {
-            Icon(Icons.Default.Add, contentDescription = "添加收藏", modifier = Modifier.size(23.dp))
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "添加收藏",
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }
 
+/** M3E 连接式状态筛选组：使用 ButtonGroupDefaults 连接圆角与变形效果。 */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun DashboardStats(
-    bookmarkCount: Int,
-    folderCount: Int,
-    syncLabel: String,
-    onAll: () -> Unit,
-    onCollections: () -> Unit,
-    onSync: () -> Unit,
+internal fun DashboardStateFilters(
+    favorite: Boolean,
+    unread: Boolean,
+    broken: Boolean,
+    onToggleFavorite: () -> Unit,
+    onToggleUnread: () -> Unit,
+    onToggleBroken: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(
+    val toggleColors = ToggleButtonDefaults.colors(
+        containerColor = colors.surfaceContainerHigh,
+        contentColor = colors.onSurfaceVariant,
+        checkedContainerColor = colors.secondaryContainer,
+        checkedContentColor = colors.onSecondaryContainer,
+    )
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 22.dp, vertical = 5.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = colors.surfaceContainerLow,
+            .padding(horizontal = 20.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        ToggleButton(
+            checked = favorite,
+            onCheckedChange = { onToggleFavorite() },
+            shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+            colors = toggleColors,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f),
         ) {
-            // 三格都能点：清筛选 / 去收藏夹 / 去设置 —— 让概览卡从"装饰"变成入口
-            StatCell(
-                value = bookmarkCount.toString(),
-                label = "收藏总数",
-                onClick = onAll,
-                onClickLabel = "清空筛选，显示全部收藏",
-                modifier = Modifier.weight(1f),
-            )
-            StatDivider(colors.outlineVariant.copy(alpha = 0.55f))
-            StatCell(
-                value = folderCount.toString().padStart(2, '0'),
-                label = "个收藏夹",
-                onClick = onCollections,
-                onClickLabel = "打开收藏夹",
-                modifier = Modifier.weight(1f),
-            )
-            StatDivider(colors.outlineVariant.copy(alpha = 0.55f))
-            StatCell(
-                value = syncLabel,
-                label = "云端同步",
-                onClick = onSync,
-                onClickLabel = "打开同步设置",
-                modifier = Modifier.weight(1f),
-            )
+            Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("收藏", maxLines = 1)
+        }
+        ToggleButton(
+            checked = unread,
+            onCheckedChange = { onToggleUnread() },
+            shapes = ButtonGroupDefaults.connectedMiddleButtonShapes(),
+            colors = toggleColors,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Text("未读", maxLines = 1)
+        }
+        ToggleButton(
+            checked = broken,
+            onCheckedChange = { onToggleBroken() },
+            shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+            colors = toggleColors,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("失效", maxLines = 1)
         }
     }
 }
 
+/** 最近搜索胶囊条。 */
 @Composable
-private fun StatDivider(color: Color) {
-    Box(Modifier.width(1.dp).height(30.dp).background(color))
-}
-
-@Composable
-private fun StatCell(
-    value: String,
-    label: String,
-    onClick: () -> Unit,
-    onClickLabel: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClickLabel = onClickLabel, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.Start,
-    ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/**
- * 首页「工具」两张卡：标签页与回收站。
- *
- * 放在统计卡下面、快速访问上面 —— 概览 → 工具 → 导航（收藏夹）→ 内容（最近收录 / 列表）。
- * 高度约 88dp，正好抵掉原来那条标签条，首页不会变长。
- */
-@Composable
-internal fun DashboardToolsRow(
-    tagCount: Int,
-    trashCount: Int,
-    onTags: () -> Unit,
-    onTrash: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 22.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        ToolCard(
-            icon = Icons.Default.Label,
-            title = "标签",
-            count = tagCount,
-            supporting = if (tagCount == 0) "在详情里添加" else "按主题整理",
-            onClick = onTags,
-            modifier = Modifier.weight(1f),
-        )
-        ToolCard(
-            icon = Icons.Outlined.DeleteOutline,
-            title = "回收站",
-            count = trashCount,
-            supporting = if (trashCount == 0) "空的" else "可恢复误删",
-            onClick = onTrash,
-            accent = trashCount > 0,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun ToolCard(
-    icon: ImageVector,
-    title: String,
-    count: Int,
-    supporting: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    accent: Boolean = false,
+internal fun DashboardRecentSearches(
+    searches: List<String>,
+    onPick: (String) -> Unit,
+    onClear: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        color = colors.surfaceContainerLow,
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 12.dp, top = 2.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+        Icon(
+            imageVector = Icons.Default.History,
+            contentDescription = "最近搜索",
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (accent) colors.error else colors.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = count.toString(),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (accent) colors.error else colors.onSurface,
-                )
+            searches.forEach { search ->
+                Surface(
+                    onClick = { onPick(search) },
+                    shape = CircleShape,
+                    color = colors.surfaceContainerLow,
+                ) {
+                    Text(
+                        text = search,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-            Text(
-                text = supporting,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        }
+        IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "清空最近搜索",
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
             )
         }
     }
@@ -636,7 +737,7 @@ internal fun DashboardSectionHeading(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 22.dp, end = 22.dp, top = 19.dp, bottom = 10.dp),
+            .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -646,7 +747,10 @@ internal fun DashboardSectionHeading(
         )
         Spacer(Modifier.weight(1f))
         if (actionLabel != null && onAction != null) {
-            TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)) {
+            TextButton(
+                onClick = onAction,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            ) {
                 Text(actionLabel, style = MaterialTheme.typography.labelMedium)
             }
         } else if (note != null) {
@@ -659,6 +763,7 @@ internal fun DashboardSectionHeading(
     }
 }
 
+/** M3E 变形胶囊文件夹筛选条。 */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun DashboardFolderStrip(
@@ -673,47 +778,37 @@ internal fun DashboardFolderStrip(
     onCollection: (String?) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val toggleColors = ToggleButtonDefaults.colors(
+        containerColor = colors.surfaceContainerHigh,
+        contentColor = colors.onSurfaceVariant,
+        checkedContainerColor = colors.primary,
+        checkedContentColor = colors.onPrimary,
+    )
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 22.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "all") {
             ToggleButton(
-                // 有任一筛选时「全部」不算当前视图：否则搜索结果上挂着一个高亮的
-                // 「全部 16」，看起来像"这 16 条就是筛出来的"。
                 checked = allSelected,
                 onCheckedChange = { onAll() },
                 shapes = pillToggleShapes(),
-                colors = ToggleButtonDefaults.colors(
-                    containerColor = colors.surfaceContainerHigh,
-                    checkedContainerColor = colors.primary,
-                    checkedContentColor = colors.onPrimary,
-                ),
+                colors = toggleColors,
             ) {
-                Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(17.dp))
+                Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(7.dp))
                 Text("全部 $total", maxLines = 1)
             }
         }
-        // 「未分类」不是收藏夹，但它是用户最想看的一个分类：没归类的条目在哪。
-        // 计数为 0 时不占位（和收藏夹页那一行同一个口径）。
         if (unfiledCount > 0) {
             item(key = "unfiled") {
                 ToggleButton(
                     checked = unfiledSelected,
                     onCheckedChange = { onUnfiled() },
                     shapes = pillToggleShapes(),
-                    colors = ToggleButtonDefaults.colors(
-                        containerColor = colors.surfaceContainerHigh,
-                        checkedContainerColor = colors.primary,
-                        checkedContentColor = colors.onPrimary,
-                    ),
+                    colors = toggleColors,
                 ) {
-                    Icon(
-                        Icons.Outlined.Inbox,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp),
-                    )
+                    Icon(Icons.Outlined.Inbox, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(7.dp))
                     Text("未分类 · $unfiledCount", maxLines = 1)
                 }
@@ -725,13 +820,9 @@ internal fun DashboardFolderStrip(
                 checked = checked,
                 onCheckedChange = { onCollection(if (checked) null else name) },
                 shapes = pillToggleShapes(),
-                colors = ToggleButtonDefaults.colors(
-                    containerColor = colors.surfaceContainerHigh,
-                    checkedContainerColor = colors.primary,
-                    checkedContentColor = colors.onPrimary,
-                ),
+                colors = toggleColors,
             ) {
-                Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(17.dp))
+                Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(7.dp))
                 Text("$name · $count", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -739,28 +830,7 @@ internal fun DashboardFolderStrip(
     }
 }
 
-@Composable
-internal fun DashboardTagStrip(
-    tags: List<Pair<String, Int>>,
-    selectedTag: String?,
-    onTag: (String?) -> Unit,
-) {
-    if (tags.isEmpty()) return
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 22.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        items(tags.take(8), key = { "tag_${it.first}" }) { (name, count) ->
-            FilterChip(
-                selected = selectedTag == name,
-                onClick = { onTag(if (selectedTag == name) null else name) },
-                label = { Text("#$name · $count", maxLines = 1) },
-                shape = CircleShape,
-            )
-        }
-    }
-}
-
+/** M3E 多图浏览轮播（HorizontalMultiBrowseCarousel + maskClip 视差变形）。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DashboardRecentCarousel(
@@ -769,23 +839,24 @@ internal fun DashboardRecentCarousel(
 ) {
     if (items.isEmpty()) return
     val carouselState = rememberCarouselState { items.size }
-    HorizontalUncontainedCarousel(
+    HorizontalMultiBrowseCarousel(
         state = carouselState,
-        itemWidth = 248.dp,
+        preferredItemWidth = 276.dp,
         itemSpacing = 10.dp,
-        contentPadding = PaddingValues(horizontal = 22.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .height(160.dp),
+            .height(184.dp),
     ) { index ->
         val item = items[index]
         val colors = MaterialTheme.colorScheme
-        val from = when ((item.host.hashCode() and Int.MAX_VALUE) % 3) {
+        val paletteIndex = (item.host.hashCode() and Int.MAX_VALUE) % 3
+        val from = when (paletteIndex) {
             0 -> colors.primary
             1 -> colors.tertiary
             else -> colors.secondary
         }
-        val to = when ((item.host.hashCode() and Int.MAX_VALUE) % 3) {
+        val to = when (paletteIndex) {
             0 -> colors.tertiaryContainer
             1 -> colors.secondaryContainer
             else -> colors.primaryContainer
@@ -793,7 +864,7 @@ internal fun DashboardRecentCarousel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(24.dp))
+                .maskClip(MaterialTheme.shapes.extraLarge)
                 .clickable { onOpen(item) },
         ) {
             Box(
@@ -804,7 +875,7 @@ internal fun DashboardRecentCarousel(
             ItemCoverBox(
                 item = item,
                 modifier = Modifier.fillMaxSize(),
-                faviconSize = 43.dp,
+                faviconSize = 44.dp,
                 showHost = false,
             )
             Box(
@@ -813,62 +884,69 @@ internal fun DashboardRecentCarousel(
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            0.42f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.76f),
+                            0.38f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.80f),
                         ),
                     ),
             )
             Column(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .padding(13.dp),
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Surface(
                         shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.20f),
+                        color = Color.Black.copy(alpha = 0.36f),
                     ) {
                         Text(
-                            text = "RECENT · ${formatDay(item.createdAt)}",
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            text = formatDay(item.createdAt),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    Icon(
-                        imageVector = Icons.Default.OpenInNew,
-                        contentDescription = "打开书签",
-                        tint = Color.White.copy(alpha = 0.9f),
-                        modifier = Modifier.size(17.dp),
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.36f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.OpenInNew,
+                            contentDescription = "打开书签",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .padding(6.dp)
+                                .size(15.dp),
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = item.title ?: item.url,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = item.host,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.80f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = item.title ?: item.url,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = item.host,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
 }
-
-/** 列表工具栏控件的统一高度：视图切换与排序胶囊共用，保证同一水平线、同一视觉重量。 */
-private val ListToolbarHeight = 36.dp
 
 @Composable
 internal fun DashboardListHeading(
@@ -884,30 +962,34 @@ internal fun DashboardListHeading(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // 右边距与下方卡片列表的 16dp 水平边距对齐，工具栏右缘和卡片右缘在一条线上
-            .padding(start = 22.dp, end = 16.dp, top = 20.dp, bottom = 10.dp),
+            .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 标题区吃掉剩余空间：收藏夹名很长时先省略标题，右侧控件永远不被挤出屏幕
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                title,
+                text = title,
                 modifier = Modifier.weight(1f, fill = false),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(7.dp))
-            Text(
-                text = "$count 条",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-            )
+            Surface(
+                shape = CircleShape,
+                color = colors.surfaceContainerHigh,
+            ) {
+                Text(
+                    text = "$count",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
         }
         Spacer(Modifier.width(8.dp))
 
@@ -915,30 +997,31 @@ internal fun DashboardListHeading(
 
         Spacer(Modifier.width(8.dp))
 
-        // 排序：与视图切换同高、同底色的胶囊，不再是一个孤零零的 TextButton
         Box {
-            Row(
-                modifier = Modifier
-                    .height(ListToolbarHeight)
-                    .clip(CircleShape)
-                    .background(colors.surfaceContainerHigh)
-                    .clickable(role = Role.Button, onClickLabel = "选择排序方式") { expanded = true }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Surface(
+                onClick = { expanded = true },
+                shape = CircleShape,
+                color = colors.surfaceContainerHigh,
+                modifier = Modifier.height(38.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Default.Sort,
-                    contentDescription = null,
-                    tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = sortMode.label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Sort,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = sortMode.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                    )
+                }
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 HomeSortMode.entries.forEach { mode ->
@@ -958,74 +1041,52 @@ internal fun DashboardListHeading(
     }
 }
 
-/**
- * 列表 / 网格两态切换：一条胶囊轨道里放两个等宽分段，选中段用主色填充并做颜色渐变。
- * 之前是「圆角矩形底 + 两个带默认内边距的 ToggleButton」，轨道、按钮的圆角和高度各不相同，
- * 还比旁边的排序按钮高一截，看起来拼凑感很重。
- */
+/** M3E 连接式布局分段开关：使用 ButtonGroupDefaults 连接圆角与按压变形。 */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun LayoutModeSwitch(
     layoutMode: HomeLayoutMode,
     onChange: (HomeLayoutMode) -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val toggleColors = ToggleButtonDefaults.colors(
+        containerColor = colors.surfaceContainerHigh,
+        contentColor = colors.onSurfaceVariant,
+        checkedContainerColor = colors.primary,
+        checkedContentColor = colors.onPrimary,
+    )
     Row(
-        modifier = Modifier
-            .height(ListToolbarHeight)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(3.dp)
-            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LayoutModeSegment(
-            icon = Icons.Default.ViewList,
-            description = "列表布局",
-            selected = layoutMode == HomeLayoutMode.LIST,
-            onSelect = { onChange(HomeLayoutMode.LIST) },
-        )
-        LayoutModeSegment(
-            icon = Icons.Default.GridView,
-            description = "网格布局",
-            selected = layoutMode == HomeLayoutMode.GRID,
-            onSelect = { onChange(HomeLayoutMode.GRID) },
-        )
-    }
-}
-
-@Composable
-private fun LayoutModeSegment(
-    icon: ImageVector,
-    description: String,
-    selected: Boolean,
-    onSelect: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val motion = XFlowMotion.specs
-    val container by animateColorAsState(
-        targetValue = if (selected) colors.primary else Color.Transparent,
-        animationSpec = motion.fade(),
-        label = "layoutSegmentContainer",
-    )
-    val content by animateColorAsState(
-        targetValue = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-        animationSpec = motion.fade(),
-        label = "layoutSegmentContent",
-    )
-    Box(
-        modifier = Modifier
-            .fillMaxHeight()
-            .width(44.dp)
-            .clip(CircleShape)
-            .background(container)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = content,
-            modifier = Modifier.size(18.dp),
-        )
+        ToggleButton(
+            checked = layoutMode == HomeLayoutMode.LIST,
+            onCheckedChange = { onChange(HomeLayoutMode.LIST) },
+            shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+            colors = toggleColors,
+            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+            modifier = Modifier.height(38.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.ViewList,
+                contentDescription = "列表布局",
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        ToggleButton(
+            checked = layoutMode == HomeLayoutMode.GRID,
+            onCheckedChange = { onChange(HomeLayoutMode.GRID) },
+            shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+            colors = toggleColors,
+            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+            modifier = Modifier.height(38.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.GridView,
+                contentDescription = "网格布局",
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 
@@ -1050,7 +1111,7 @@ internal fun DashboardBookmarkRow(
         animationSpec = XFlowMotion.specs.fadeFast(),
         label = "bookmarkRowPressScale",
     )
-    val shape = RoundedCornerShape(18.dp)
+    val shape = MaterialTheme.shapes.large
     Row(
         modifier = modifier
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
@@ -1066,21 +1127,23 @@ internal fun DashboardBookmarkRow(
                 onLongClickLabel = "多选书签",
                 interactionSource = interactionSource,
             )
-            .padding(horizontal = 13.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FaviconBadge(
             item = item,
             size = 44.dp,
-            // 图标与标题向详情页连续：返回时也沿同一条路径飞回去。
             modifier = Modifier.bookmarkSharedElement(
                 itemId = item.id,
                 element = BookmarkSharedElementKey.Element.Favicon,
             ),
         )
         Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Text(
                     text = item.host,
                     style = MaterialTheme.typography.labelSmall,
@@ -1093,7 +1156,7 @@ internal fun DashboardBookmarkRow(
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = "已收藏",
-                        tint = MaterialTheme.colorScheme.tertiary,
+                        tint = colors.tertiary,
                         modifier = Modifier.size(14.dp),
                     )
                 }
@@ -1101,7 +1164,7 @@ internal fun DashboardBookmarkRow(
                     Icon(
                         imageVector = Icons.Default.LinkOff,
                         contentDescription = "链接可能失效",
-                        tint = MaterialTheme.colorScheme.error,
+                        tint = colors.error,
                         modifier = Modifier.size(14.dp),
                     )
                 }
@@ -1127,7 +1190,7 @@ internal fun DashboardBookmarkRow(
                 )
             }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(10.dp))
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = timeLabel,
@@ -1139,13 +1202,12 @@ internal fun DashboardBookmarkRow(
                     imageVector = Icons.Default.Check,
                     contentDescription = "已选中",
                     tint = colors.primary,
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
     }
 }
-
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1168,15 +1230,14 @@ internal fun DashboardBookmarkGridCard(
         animationSpec = XFlowMotion.specs.fadeFast(),
         label = "bookmarkGridPressScale",
     )
-    // 摘要里常带换行 / 连续空白，折成单行文本再交给 maxLines 截断；item 不变就不重算
     val summary = remember(item.excerpt) {
         item.excerpt.orEmpty().replace(Regex("\\s+"), " ").trim()
     }
     Column(
         modifier = modifier
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
-            .heightIn(min = 176.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .heightIn(min = 180.dp)
+            .clip(MaterialTheme.shapes.large)
             .background(if (selected) colors.secondaryContainer else colors.surfaceContainerLow)
             .combinedClickable(
                 onClick = { onClick(item) },
@@ -1187,17 +1248,14 @@ internal fun DashboardBookmarkGridCard(
                 onLongClickLabel = "多选书签",
                 interactionSource = interactionSource,
             )
-            .padding(13.dp),
+            .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 顶部是封面（16:9），不是图标：网格是视觉浏览模式，密度让位给辨识度。
-        // 没有封面的条目 ItemCoverBox 自带占位（域名渐变 + favicon），不会是空白。
-        // 时间戳 / 选中勾叠在封面右上角。
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(MaterialTheme.shapes.medium)
                 .bookmarkSharedElement(
                     itemId = item.id,
                     element = BookmarkSharedElementKey.Element.Cover,
@@ -1209,30 +1267,29 @@ internal fun DashboardBookmarkGridCard(
                 faviconSize = 36.dp,
                 showHost = false,
             )
-            Box(
+            Surface(
+                shape = CircleShape,
+                color = colors.surface.copy(alpha = 0.86f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .background(
-                        color = colors.surface.copy(alpha = 0.82f),
-                        shape = CircleShape,
-                    )
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                    .padding(8.dp),
             ) {
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = "已选中",
-                        tint = colors.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                } else {
-                    Text(
-                        text = timeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                    )
+                Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)) {
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "已选中",
+                            tint = colors.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Text(
+                            text = timeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -1247,8 +1304,6 @@ internal fun DashboardBookmarkGridCard(
                 element = BookmarkSharedElementKey.Element.Title,
             ),
         )
-        // 摘要：填满标题与域名之间原来的空白。没有摘要时给一个弱化的占位，
-        // 保证同一行两张卡片的结构一致，不会一张有内容一张像漏了东西。
         if (summary.isNotEmpty()) {
             Text(
                 text = summary,
@@ -1265,15 +1320,29 @@ internal fun DashboardBookmarkGridCard(
                 maxLines = 1,
             )
         }
-        // 把域名顶到卡片底部；高度由所在行统一（见 BookmarkListScreen 的 IntrinsicSize.Max）
         Spacer(Modifier.weight(1f))
-        Text(
-            text = item.host,
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = item.host,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (item.state.isFavorite) {
+                Icon(
+                    imageVector = Icons.Default.Star,
+                    contentDescription = "已收藏",
+                    tint = colors.tertiary,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+        }
     }
 }
 
