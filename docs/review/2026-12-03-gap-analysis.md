@@ -705,6 +705,9 @@
 | git 历史恢复 | `restoreFromHistory`、`getCommitsForPath`、`getFileAtRef` | 逐 commit 找删除前的完整版本；恢复后标脏 |
 | 安全约束 | `purgeDeletedByIds` / 重建 | 重建先推送；未同步墓碑不许彻底删除 |
 
+> 2026-12-04 注：回收站实际文案是「墓碑已精简 · 从 git 历史恢复全文」，没有
+> 「直接恢复只能拿回 URL」这句；README 已按 UI 修正。
+
 **验证结果**
 
 - `./gradlew :app:testDebugUnitTest`：**134 tests / 0 failures**
@@ -850,6 +853,9 @@ o.put("source", source)                              // 把整段 raw JSON 写�
 ---
 
 ## 19. Phase 4 — 重复检测/合并 + 坏链检查 ✅（2026-12-04，代码完成）
+
+> 2026-12-04 后续提交注：坏链检查已升级为独立「链接巡检与失效管理」页，支持全量重扫、
+> 实时进度/停止、单条重测与标为正常；下文「最多 30 条」「不会自动重扫」是当时的记录。
 
 **重复检测/合并**
 

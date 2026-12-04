@@ -38,6 +38,8 @@ XFlow APK 分享目标）。
 所有入口（桌面扩展 / 移动扩展 / 分享目标 / 手动新增 / 导入）产出同一个结构：
 `schema / id / id_algo / url / canonical_url / title / excerpt / cover / favicon /
 tags / collections / created_at / updated_at / deleted / source / device / extra`。
+`favorite / read / note / highlights` 等阅读状态在 `state` 对象里，结构与合并规则见
+[ADR 0010](0010-field-level-item-state.md)。
 后端只有一条入库路径，新增入口不需要改存储层。
 
 - **未知字段必须原样写回**。`Item.toJson` 在入库时的原始 JSON 上原地改已知字段，
@@ -99,8 +101,8 @@ id = lowercase(hex(sha256(canonical_url)))[0:12]
   改 1 条和改 100 条同样是 3 个内容创建请求。
 - **冲突**：更新 ref 返回 422/409 说明另一设备期间推过，最多重试 5 次并指数退避；
   重试时按 `(id, updated_at)` 重新判定本地改动是否还有效。
-- **触发**：App 启动、回到前台、退到后台、最后一次本地改动后 60 秒防抖、
-  WorkManager 15 分钟周期，以及用户手动下拉刷新/点 sync chip。
+- **触发**：App 启动、退到后台、最后一次本地改动后 60 秒防抖、WorkManager 15 分钟周期、
+  元数据抓取完成后，以及用户手动下拉刷新/点 sync chip。
   **没有前台自动轮询**（定时器）—— 手动刷新不是轮询，只是让用户不必等下一个时机；
   条件请求 304 也只在上面这些时机里省配额。
 

@@ -12,9 +12,9 @@
 - [ ] **全文检索**：现在 `LIKE` 只够万条以内（2026-12-03 调研：FTS4 的中文分词不可用，
       trigram 需要 FTS5 + SQLite 3.34，即 API 31+，比 minSdk 29 高一档；量大后要么抬 minSdk
       上 FTS5 trigram，要么保持 LIKE，见 `Store.kt` 检索注释）。
-- [ ] **跨设备恢复只剩 URL**：墓碑按 D6 只留最小事实，另一台设备上恢复只能拿到
-      `canonical_url`。要么在回收站对「无标题的墓碑」给一句提示，要么把恢复改成
-      "从 git 历史取删除前那版 blob"（多 1~2 个请求，能恢复全文）。
+- [x] **跨设备恢复只剩 URL**（2026-12-04）：墓碑按 D6 只留最小事实；回收站已提供
+      「从 git 历史恢复全文」入口（`restoreFromHistory`，多 1~2 个请求），无标题墓碑会
+      标出这个入口。
 
 ## 待验证（代码完成 ≠ 验收过）
 
@@ -24,6 +24,8 @@
 - [ ] **冲突场景**：两台设备改同一条（同一秒级时间戳 + 不同 device）、离线攒改动后回连，
       以及 422 重试实际走一遍 —— 这两条目前只有单测覆盖。
 - [ ] **Firefox 扩展装载**（桌面 / Android）与 Quetta 共用 manifest（ADR 未决问题 2、3）。
+      （2026-12-04 注：ADR 0002 已无「未决问题」章节；Quetta 走 Chrome manifest，
+      Firefox 桌面/Android 走 `manifest.firefox.json`。）
 - [ ] 首次同步在 >5k 条时的 zipball 耗时（ADR 代价一条）。
 
 ## 明确不做

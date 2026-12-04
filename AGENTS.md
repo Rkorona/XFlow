@@ -39,8 +39,9 @@ Gradle 脚本一律 **Kotlin DSL**（`build.gradle.kts`，含 `app/`）：不要
 4. **删除一律软删除**：`deleted: true` 且推进 `updated_at`。硬删会让离线设备
    下次拉取时"复活"条目。墓碑只保留最小字段集（schema/id/id_algo/canonical_url/
    created_at/updated_at/device），不要往墓碑里加内容。
-5. **PAT 不落盘明文、不进 git、不进日志**。Android 端 Keystore AES-256-GCM 加密存
-   SharedPreferences；扩展端 `storage.local`。不要把 PAT 硬编码进 manifest 或脚本。
+5. **PAT 不进 git、不进日志、不硬编码**。Android 端用 Keystore AES-256-GCM 加密后存
+   SharedPreferences；扩展端存 `storage.local`（浏览器扩展没有 Keystore，属于已接受的
+   明文存储风险）。不要把 PAT 硬编码进 manifest 或脚本。
 6. **App 与扩展两端的 `device` 标识必须不同**（LWW 冲突决胜依赖它）。
 
 ## 行为约定
