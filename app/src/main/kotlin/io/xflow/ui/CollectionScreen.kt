@@ -100,6 +100,7 @@ internal fun CollectionScreen(
     onBack: () -> Unit,
     onOpenFolder: (String) -> Unit,
     onOpenItem: (String) -> Unit,
+    onSelectionModeChange: (Boolean) -> Unit = {},
 ) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     val items by vm.browsedItems.collectAsStateWithLifecycle()
@@ -190,6 +191,7 @@ internal fun CollectionScreen(
     BackHandler {
         if (folderSelectionMode) leaveFolderSelection() else onBack()
     }
+    LaunchedEffect(folderSelectionMode) { onSelectionModeChange(folderSelectionMode) }
 
     val colors = MaterialTheme.colorScheme
     if (folder == null) {

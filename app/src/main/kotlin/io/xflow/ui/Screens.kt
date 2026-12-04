@@ -81,6 +81,8 @@ fun XFlowRoot(vm: AppViewModel) {
     val selection = remember { SelectionState() }
     /** 根布局只关心「有没有选中」，用派生状态把它和选中项的增删解耦。 */
     val hasSelection by remember(selection) { derivedStateOf { selection.value.isNotEmpty() } }
+    /** 收藏夹 / 目录页进入批量管理模式时，同样让底部导航栏让位给批量操作坞。 */
+    var folderSelectionActive by remember { mutableStateOf(false) }
     /** 列表下滑时整条导航栏滑走、上滑时回来；状态交给 M3E 的 scrollBehavior。 */
     val navScrollBehavior = FloatingToolbarDefaults.exitAlwaysScrollBehavior(
         exitDirection = FloatingToolbarExitDirection.Bottom,
@@ -96,7 +98,10 @@ fun XFlowRoot(vm: AppViewModel) {
     val motion = XFlowMotion.specs
 
     // 切页面时把导航栏放回展开位置，否则新页面上来就是滑走的状态
-    LaunchedEffect(screen) { navScrollBehavior.state.offset = 0f }
+    LaunchedEffect(screen) {
+        navScrollBehavior.state.offset = 0f
+        folderSelectionActive = false
+    }
 
     // 从分享目标 / 其它 Activity 回到这里时重新读库，
     // 否则刚收藏的条目不会出现在列表里。
@@ -223,6 +228,7 @@ fun XFlowRoot(vm: AppViewModel) {
                                 trashReturn = Screen.Collections
                                 navigateTo(Screen.Trash, ScreenMotion.Forward)
                             },
+                            onSelectionModeChange = { folderSelectionActive = it },
                         )
 
                         Screen.Trash -> TrashScreen(
@@ -251,6 +257,7 @@ fun XFlowRoot(vm: AppViewModel) {
                                 detailReturn = current
                                 navigateTo(Screen.Detail(id), ScreenMotion.Forward)
                             },
+                            onSelectionModeChange = { folderSelectionActive = it },
                         )
 
                         Screen.Duplicates -> DuplicatesScreen(
@@ -316,7 +323,7 @@ fun XFlowRoot(vm: AppViewModel) {
 
         // 悬浮导航栏（仅顶层页面显示；多选时让位给上下文工具栏）
         AnimatedVisibility(
-            visible = destination != null && !hasSelection,
+            visible = destination != null && !hasSelection && !folderSelectionActive,
             enter = slideInVertically(motion.spatial()) { it } + fadeIn(motion.fade()),
             exit = slideOutVertically(motion.spatialFast()) { it } + fadeOut(motion.fadeFast()),
             modifier = Modifier

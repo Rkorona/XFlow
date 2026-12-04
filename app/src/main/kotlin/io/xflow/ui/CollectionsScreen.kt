@@ -55,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +80,7 @@ internal fun CollectionsScreen(
     onOpenFolder: (String) -> Unit,
     onOpenUnfiled: () -> Unit,
     onOpenTrash: () -> Unit,
+    onSelectionModeChange: (Boolean) -> Unit = {},
 ) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     val unfiledCount by vm.unfiledCount.collectAsStateWithLifecycle()
@@ -122,6 +124,7 @@ internal fun CollectionsScreen(
     }
 
     BackHandler(enabled = selectionMode) { leaveSelectionMode() }
+    LaunchedEffect(selectionMode) { onSelectionModeChange(selectionMode) }
 
     val colors = MaterialTheme.colorScheme
     Box(
