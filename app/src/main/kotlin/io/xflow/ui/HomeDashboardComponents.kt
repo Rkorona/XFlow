@@ -1214,13 +1214,19 @@ internal fun DashboardBookmarkRow(
 internal fun DashboardBookmarkGridCard(
     item: Item,
     timeLabel: String,
-    selection: SelectionState,
     onClick: (Item) -> Unit,
-    onLongClick: (Item) -> Unit,
+    /** 不传 = 纯展示（收藏夹内页）；传了才渲染选中态、响应长按。 */
+    selection: SelectionState? = null,
+    onLongClick: ((Item) -> Unit)? = null,
     highlight: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    val selected by selection.containsAsState(item.id)
+    val selected = if (selection != null) {
+        val s by selection.containsAsState(item.id)
+        s
+    } else {
+        false
+    }
     val colors = MaterialTheme.colorScheme
     val interactionSource = remember(item.id) { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -1241,9 +1247,11 @@ internal fun DashboardBookmarkGridCard(
             .background(if (selected) colors.secondaryContainer else colors.surfaceContainerLow)
             .combinedClickable(
                 onClick = { onClick(item) },
-                onLongClick = {
-                    longPressHaptic()
-                    onLongClick(item)
+                onLongClick = onLongClick?.let { callback ->
+                    {
+                        longPressHaptic()
+                        callback(item)
+                    }
                 },
                 onLongClickLabel = "多选书签",
                 interactionSource = interactionSource,

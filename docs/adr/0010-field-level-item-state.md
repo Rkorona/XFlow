@@ -53,11 +53,13 @@ Phase 3 要加：
   - 查询列表不读 `raw`，所以状态必须在独立列里；
 - DB 版本 5 迁移时从 `raw` 回填；迁移后第一次同步会把本地较新的状态推到仓库
   （远端可能还没 `state` 字段）。
+- 当前是 DB v6：v6 追加 `link_status` / `link_checked_at` / `link_code` 三列（坏链检查，
+  只存本机，不属于 item state）。
 
 ### D10.3 — 不做的
 
 - 不做 CRDT / 操作日志：单用户、低频，字段级 LWW 足够；
-- 不做highlight 的富文本锚点（XPath/偏移）：扩展目前只给纯文本 quote；
+- 不做 highlight 的富文本锚点（XPath/偏移）：扩展目前只给纯文本 quote；
 - 不把状态放进 `extra`：`extra` 是入口私有字段，语义不明确。
 
 ## 代价

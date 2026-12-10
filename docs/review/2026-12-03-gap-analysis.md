@@ -632,7 +632,7 @@
 - **真机 UI**：sync chip 的点击、下拉刷新、设置页失败文案需要装 APK 走一遍。
 - **备份恢复**：需要在两台设备/模拟器上验证「恢复后 PAT 为空、device 不同、重新配置后全量拉取」。
 - **CI 首次运行**：本机无法验证 Actions runner 的 Android SDK 37.1 安装；如果失败，先降级为只跑 JVM 测试。
-- 收藏夹页的下拉刷新只包了**非空列表**；空态要等下一阶段（不影响主路径）。
+- 收藏夹页的下拉刷新只包了**非空列表**；空态要等下一阶段（不影响主路径；2026-12-04 后续已修：`CollectionScreen` 的 `PullToRefreshBox` 现在包住空态）。
 - 扩展端（`extension/src/github.js`）**没有**做空仓库 bootstrap：桌面库在 Phase 4，届时和扩展全页库一起改、一起测。
 - `MetadataWorker` 每轮 `engine.sync()` 的 commit 放大没改（500 条积压≈13 个 commit，未触红线）；留给后续。
 - **Phase 0 没有做**：JSON 导出/重建、tags 搜索操作符、批量减法——分别是 Phase 2 / Phase 1。
@@ -683,7 +683,7 @@
 - 移动收藏夹用「更多 → 移动到…」+ 选择器，没有做拖拽。
 - 分享目标没有「取消」按钮：条目在弹面板前已经落库，返回/超时都会保留；删除仍需进 App 回收站。
 - 收藏夹搜索不支持操作符（只是本地文本过滤）；首页搜索才解析操作符。
-- 收藏夹页下拉刷新仍只包非空列表（Phase 0 的遗留）。
+- 收藏夹页下拉刷新仍只包非空列表（Phase 0 的遗留）。（2026-12-04 后续已修：`PullToRefreshBox` 已覆盖空态。）
 
 **下一阶段**：Phase 2（数据保险：JSON 导出/导入、从仓库重建、回收站批量、单条 git 历史恢复）。
 
@@ -822,6 +822,8 @@ o.put("source", source)                              // 把整段 raw JSON 写�
 | 检索 | `SearchQuery` / `Store.itemFilterFor` | `is:favorite`、`is:unread`、`is:read`、`is:highlighted` |
 | 首页快捷筛选 | `DashboardStateFilters` | 「收藏 / 未读」两个 chip，可与文本搜索叠加 |
 | 迁移安全 | `Store.onUpgrade` | v4 修复 source 后，v5 加列并回填；大行分片读 |
+
+> 2026-12-04 后续注：Phase 4 增加了「失效」chip，首页现在是收藏 / 未读 / 失效三个。
 
 **验证**
 

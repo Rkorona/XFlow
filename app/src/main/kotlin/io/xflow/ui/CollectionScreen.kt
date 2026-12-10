@@ -121,7 +121,6 @@ internal fun CollectionScreen(
     val query by vm.folderQuery.collectAsStateWithLifecycle()
     val sortMode by vm.folderSort.collectAsStateWithLifecycle()
     val layoutMode by vm.folderLayoutMode.collectAsStateWithLifecycle()
-    val gridSelection = remember { SelectionState() }
     var confirmDelete by remember { mutableStateOf(false) }
     var folderSelectionMode by remember { mutableStateOf(false) }
     var selectedChildFolderIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -417,9 +416,7 @@ internal fun CollectionScreen(
                                         DashboardBookmarkGridCard(
                                             item = item,
                                             timeLabel = timeLabel,
-                                            selection = gridSelection,
                                             onClick = onSelect,
-                                            onLongClick = {},
                                             highlight = query.takeIf { it.isNotBlank() },
                                             modifier = Modifier
                                                 .weight(1f)

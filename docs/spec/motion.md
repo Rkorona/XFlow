@@ -33,7 +33,8 @@
   `Modifier.bookmarkSharedElement(itemId, Favicon|Title|Cover)`。
 - 图标用 `sharedElement`；标题用 `sharedBounds` + `ResizeMode.scaleToBounds(FillWidth)`
   （字号不同，等比缩放比两个标题交叉淡入自然）。
-- 网格卡片的封面块与详情页大封面也是 `sharedBounds`（元素 `Cover`，两端都是 16:9）：
+- 网格卡片的封面块与详情页大封面也是 `sharedBounds`（元素 `Cover`）：网格侧是 16:9 图块，
+  详情侧是高度固定的大封面，比例差交给 `ResizeMode.scaleToBounds(FillWidth)`；
   封面块从卡片顶部「长」进详情页顶部。列表行没有封面，从列表进详情时不参与配对，
   图标 / 标题照常动。
 - 目标端必须有同一个 key 的落点：详情页「网页信息」卡片的图标 + 标题 + 顶部大封面。
