@@ -26,6 +26,31 @@ Gradle 脚本一律 **Kotlin DSL**（`build.gradle.kts`，含 `app/`）：不要
 不落库：`./gradlew :app:assembleRelease -PRELEASE_STORE_FILE=<abs path> -PRELEASE_STORE_PASSWORD=…
 -PRELEASE_KEY_ALIAS=… -PRELEASE_KEY_PASSWORD=…`（路径建议用绝对路径，相对路径按 `app/` 解析）。
 
+## 构建与测试在哪跑
+
+本机（开发笔记本）**不能构建 Android**：`./gradlew` 哪一步都跑不起来。Android 端一律丢
+**1 号机**（`instabox-1`，模板 `android`，JDK 21 + `/opt/android-sdk`）：
+
+```bash
+# API Key 必须注入，见 ~/.pi/agent/AGENTS.md；不要把 key 打到输出里
+export INSTABOX_API_KEY="$(jq -r '.accounts[0].api_key' ~/.config/instabox/accounts.json)"
+instabox push instabox-1 ./ /data/home/XFlow
+instabox exec instabox-1 -- 'cd /data/home/XFlow && ANDROID_HOME=/opt/android-sdk \
+  ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug'
+```
+
+- **代码同步用 `instabox push`，不要为了编个包先 commit+push 到 GitHub 再在 box 里 clone**。
+  仓库 1.6 MB / 353 KiB 压缩，push 秒级；而 clone 路线要给云端 VM 塞 PAT 或私钥
+  （撞红线 5），还得先把 WIP 提交上去。push 发的是 tracked 文件的**当前工作树内容**，
+  未提交改动也带得过去——这正是编包要的。代价是 box 里没有 `.git`：没历史、不能 diff。
+- 需要 box 里有 git 历史（派 reviewer 看 diff、在 box 里提交）时，用 **git bundle**，
+  仍然不碰远程凭据：`git bundle create /tmp/xflow.bundle --all` → `instabox push` →
+  在 box 里 `git clone /data/home/xflow.bundle /data/home/XFlow`。
+- box 里 `compileSdk 37.1` 要 `platforms;android-37.1` + `build-tools;37.0.0`；1 号机已装好，
+  box 重建后缺了就用 `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager` 补。
+  首次构建要下 Gradle 9.8.2 和依赖，约 2.5 分钟；重跑只剩增量。
+- 扩展端（`npm run test:ext`）在本机跑得动（本机有 node），不必上云。
+
 ## 红线（违反会造成数据损坏，改动前必须读 ADR）
 
 1. **不要直接编辑 `docs/spec/canonicalize-v1.tsv` 来"改规则"**。它是测试夹具，
@@ -75,3 +100,9 @@ Gradle 脚本一律 **Kotlin DSL**（`build.gradle.kts`，含 `app/`）：不要
 - 元数据抓取只读响应前 512KB；`og:image` 相对链接必须按重定向后的最终 URL 解析。
 - 测试里的注释不是文档：本项目的单测有逐行读夹具的（见红线 1），改测试断言前先
   确认不是在改"契约"本身。
+- `instabox push` 只发 `git ls-files`：**被 gitignore 的文件也发不过去**，所以
+  `local.properties` 到不了 box，只能显式传 `ANDROID_HOME=/opt/android-sdk`
+  （`--all` 也救不了 ignored 文件）；真要带本地文件用 `instabox cp 本地 box:/路径`。
+- `node --test <目录>` 只在较新的 Node 上成立。box 上的 Node 22 会报
+  `MODULE_NOT_FOUND: … extension/test`，在 box 里跑扩展测试要写成
+  `node --test extension/test/*.test.mjs`；`package.json` 的脚本不用为此改。
