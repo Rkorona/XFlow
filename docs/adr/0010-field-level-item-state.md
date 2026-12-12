@@ -66,5 +66,7 @@ Phase 3 要加：
 
 - `Item` 变成"内容 + 状态"两套合并规则，同步层复杂度上升；
 - 状态字段多了一次 JSON 解析/序列化；列表查询靠独立列避免读 raw；
-- 两端（Kotlin / JS）必须实现完全相同的 merge —— 扩展端目前只 push，不 pull，
-  但 `mergeItem` 仍需保留未知的 `state` 字段（它已经会原样保留）。
+- 两端（Kotlin / JS）必须实现完全相同的 merge。扩展端只 push 不 pull，但"仓库里已有这条"
+  时仍要在其上合并，所以 `mergeItem` 同样实现了字段级 LWW（2026-12-12 补齐，边界见
+  [ADR 0011](0011-extension-queue-and-unreadable-blobs.md) D11.3），并且不认识的 `state`
+  子键也会原样写回（ADR 0002 / D2）。

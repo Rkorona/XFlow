@@ -22,11 +22,19 @@ class DocsTest {
 
     @Test
     fun `代码里的 ADR 章节引用都能落到文档`() {
-        val headings = Regex("(?m)^### D(\\d+)")
-            .findAll(adr.readText())
-            .map { it.groupValues[1] }
-            .toSet()
-        assertTrue("ADR 里没有任何 D 章节，正则或文档结构变了", headings.isNotEmpty())
+        // D 章节分居多个 ADR（0002 是同步，0010 是字段级状态）：「ADR 0002 / D7」这种
+        // 带编号的必须落在**那个** ADR 里，「ADR D7」不带编号的只要能在任一 ADR 找到即可。
+        // 旧写法只读 0002，引用 ADR 0010 的 D10.x 会被误报成不存在。
+        val adrFiles = File(root, "docs/adr").listFiles { f -> f.extension == "md" }.orEmpty()
+        assertTrue("docs/adr 下没有任何 ADR", adrFiles.isNotEmpty())
+        val headingsByAdr = adrFiles.associate { file ->
+            file.name.takeWhile { it.isDigit() } to Regex("(?m)^### D(\\d+)")
+                .findAll(file.readText())
+                .map { it.groupValues[1] }
+                .toSet()
+        }
+        val allHeadings = headingsByAdr.values.flatten().toSet()
+        assertTrue("ADR 里没有任何 D 章节，正则或文档结构变了", allHeadings.isNotEmpty())
 
         val sources = listOf(
             File(root, "app/src/main/kotlin"),
@@ -34,11 +42,17 @@ class DocsTest {
         ).flatMap { dir -> dir.walkTopDown().filter { it.extension in setOf("kt", "js", "mjs") } }
 
         val missing = sources.flatMap { file ->
-            // 形如 "ADR 0002 / D7"、"ADR D7"、"(ADR D7 红线)"
-            Regex("ADR[^\\n]{0,24}?D(\\d+)").findAll(file.readText()).mapNotNull { m ->
-                val d = m.groupValues[1]
-                if (d in headings) null else "D$d ← ${file.relativeTo(root).path}"
+            val path = file.relativeTo(root).path
+            val text = file.readText()
+            val qualified = Regex("ADR (\\d{4})[^\\n]{0,24}?D(\\d+)").findAll(text).mapNotNull { m ->
+                val (number, d) = m.destructured
+                if (headingsByAdr[number]?.contains(d) == true) null else "D$d ← $path（ADR $number）"
             }
+            val bare = Regex("ADR(?! \\d{4})[^\\n]{0,24}?D(\\d+)").findAll(text).mapNotNull { m ->
+                val d = m.groupValues[1]
+                if (d in allHeadings) null else "D$d ← $path"
+            }
+            qualified + bare
         }.toList()
 
         assertTrue(

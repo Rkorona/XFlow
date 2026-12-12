@@ -32,3 +32,27 @@
 
 - 自建后端 / 数据库；Gist 存数据；Accessibility Service 嗅探 URL（Play 政策风险）。
 - 实时推送：GitHub 没有推送通道，跨设备延迟就接受 15 分钟级。
+
+## 2026-12-12 审查后的六项修复
+
+审查结论见对话记录（Android 端精装修、扩展同步内核精装修、桌面产品面仍是毛胚）；
+这里只记改了什么、还没验收什么。
+
+- [x] **两端合并语义对齐**（2026-12-12）：扩展 `mergeItem` 补上时间戳只进不退、
+      慢钟不复活墓碑、`device` 只在内容真变时换、`state` 字段级 LWW、高亮改写入
+      `state.highlights`（含 legacy `extra.highlight` 迁移），未知 `state` 子键原样保留。
+      语义写在 [ADR 0011](adr/0011-extension-queue-and-unreadable-blobs.md) D11.3。
+- [x] **扩展队列跨上下文互斥**（2026-12-12）：`withQueueLock` + `xflow:flush` 轮次锁，
+      堵住"两个上下文同时收藏丢条目"（ADR 0011 D11.1）。
+- [x] **坏远端条目不再静默消失**（2026-12-12）：解析失败的 path 不记 `remoteBlobs`、
+      这一轮不确认 `sync.etag`，下一轮重试（ADR 0011 D11.2）。
+- [x] **新用户第一公里**（2026-12-12）：首页空态加「添加书签 / 连接 GitHub 同步」按钮、
+      0 条时不再显示「已全部归类」、分享面板常驻标签输入框与取消入口、倒计时只在完全
+      没操作时生效（6s → 10s）。
+- [x] **详情页保存语义统一**（2026-12-12）：系统返回、Hero 返回、「保存并返回」都走
+      `commitAndLeave()`，分类改动不再静默蒸发。
+- [x] **转屏不再弹回首页**（2026-12-12）：`screen` / `detailReturn` / `trashReturn` 改
+      `rememberSaveable` + `ScreenSaver`。
+- [ ] **本轮改动的人工验收**：真机转屏、分享面板键盘遮挡（`ADJUST_PAN`）、
+      两个浏览器窗口同时收藏（真 Web Locks 而非 node 假锁）、坏 JSON 条目自愈。
+      单测与构建已过（Android 177 项、扩展 68 项）。
