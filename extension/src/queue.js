@@ -7,6 +7,71 @@ const CONFIG_KEY = 'config';
 const PENDING_KEY = 'pending';
 const LAST_ERROR_KEY = 'lastError';
 
+/**
+ * 队列的互斥锁名。
+ *
+ * `storage.local` 的“读-改-写”不是原子的：两个 popup 窗口、popup 与 service worker 的
+ * alarm flush、选项页都是不同上下文，各自 `readPending()` 拿到同一份旧快照再写回，
+ * 后写的会把先写的覆盖掉 —— **丢收藏**。这是全项目唯一会真正丢数据的口子，所以必须用
+ * 跨上下文的真锁。
+ *
+ * Web Locks（`navigator.locks`）在 Chrome MV3 service worker 和 Firefox 96+ 都有，
+ * 而且互斥范围是同一个 origin 下**所有**扩展上下文，正好是这里要的。
+ */
+const QUEUE_LOCK = 'xflow:queue';
+
+/** 推送轮次锁：同一时刻只让一个上下文真的去提交（见 withFlushLock）。 */
+const FLUSH_LOCK = 'xflow:flush';
+
+/**
+ * 没有 `navigator.locks` （旧浏览器 / node 单测）时的退化方案：同上下文串行。
+ *
+ * 每个锁名一条独立的 promise 链 —— 不同锁名之间不会互相阻塞（否则 flush 持链、
+ * 内部的 enqueue 等链，就成了自己等自己）。
+ */
+const localChains = new Map();
+
+function withLocalLock(name, fn) {
+  const previous = localChains.get(name) ?? Promise.resolve();
+  const run = previous.then(() => fn());
+  // 链上只关心“前一个跑完了”；失败不能把整条链弄断
+  localChains.set(name, run.catch(() => {}));
+  return run;
+}
+
+function webLocks() {
+  const locks = globalThis.navigator?.locks;
+  return typeof locks?.request === 'function' ? locks : null;
+}
+
+/**
+ * 在 `xflow:queue` 锁内执行 `fn`。
+ *
+ * ⚠️ Web Locks 不可重入：**锁内不要再调 withQueueLock / enqueue / clearPending**，
+ * 会死锁。需要连续读改写时，在同一个回调里把两步都做完。
+ */
+export function withQueueLock(fn) {
+  const locks = webLocks();
+  if (locks) return locks.request(QUEUE_LOCK, { mode: 'exclusive' }, () => fn());
+  return withLocalLock(QUEUE_LOCK, fn);
+}
+
+/**
+ * 推送轮次锁。
+ *
+ * 用 `ifAvailable` 而不是排队：另一个上下文正在推送时，后来者直接让路。
+ * 若排队，两个上下文会先后拿到同一份待推快照，把同一批文件提交两次（白烧配额，ADR D7）。
+ *
+ * 锁的获取顺序永远是 flush → queue（doFlush 持 flush 锁时再去拿 queue 锁）；
+ * enqueue / clearPending 只拿 queue 锁，所以不存在反向顺序，不会死锁。
+ */
+async function withFlushLock(fn) {
+  const locks = webLocks();
+  if (!locks) return withLocalLock(FLUSH_LOCK, fn);
+  return locks.request(FLUSH_LOCK, { mode: 'exclusive', ifAvailable: true }, (lock) =>
+    lock ? fn() : { pushed: 0, total: 0, reason: '另一个上下文正在推送' });
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 瞬时错误（网络/限流/5xx）重试；其它错误立刻抛出。 */
@@ -74,7 +139,8 @@ export async function pendingCount() {
 }
 
 export async function clearPending() {
-  await writePending([]);
+  // clear 也是读改写（要先知道清完之后 badge 是几），必须在锁内
+  await withQueueLock(() => writePending([]));
 }
 
 async function updateBadge(count) {
@@ -91,21 +157,31 @@ async function updateBadge(count) {
  *
  * 队列存在的意义：推送可能因为网络/限流/仓库被改写而失败，
  * 但"收藏"这个动作绝不能因此丢掉。失败就留在队列里，等 alarm 重试。
+ *
+ * 入队的整个读改写都在 `xflow:queue` 锁里，否则两个上下文同时收藏会互相覆盖。
  */
 export async function enqueue(item) {
-  const pending = await readPending();
-  const next = pending.filter((p) => p.id !== item.id);
-  next.push(item);
-  await writePending(next);
-  return next.length;
+  return withQueueLock(async () => {
+    const pending = await readPending();
+    const next = pending.filter((p) => p.id !== item.id);
+    next.push(item);
+    await writePending(next);
+    return next.length;
+  });
 }
 
 let flushing = null;
 
-/** 并发调用会共享同一次 flush，避免两个提交互相打架。 */
+/**
+ * 并发调用会共享同一次 flush，避免两个提交互相打架。
+ *
+ * `flushing` 与 `withFlushLock` 管的是两件事：
+ * - `flushing`：**同上下文**去重（popup 连点两下、alarm 与保存路径重叠），共享同一个 promise；
+ * - `withFlushLock`：**跨上下文**互斥（两个 popup / 选项页 / service worker），谁抢不到就这轮让路。
+ */
 export function flush() {
   if (!flushing) {
-    flushing = doFlush().finally(() => {
+    flushing = withFlushLock(() => doFlush()).finally(() => {
       flushing = null;
     });
   }
@@ -131,7 +207,9 @@ async function doFlush() {
   const config = await getConfig();
   if (!isConfigured(config)) return { pushed: 0, total: 0, reason: '未配置仓库' };
 
-  const pending = await readPending();
+  // 快照读在锁内，网络 I/O 不在锁内：锁只保护"读改写 storage"这一小段。
+  // 把网络 I/O 也塞进锁里会让 popup 的 enqueue 在整轮推送期间一直等待。
+  const pending = await withQueueLock(() => readPending());
   if (!pending.length) return { pushed: 0, total: 0 };
 
   const gh = new GitHub(config);
@@ -158,9 +236,12 @@ async function doFlush() {
 
     // 只移除"这一轮处理过、且期间没被重新入队"的条目。
     // 旧写法直接 writePending([])，会把 flush 期间新收藏的那条一起清掉（条目就丢了）。
+    // 收尾的读改写同样在锁内：否则会和同一时刻的 enqueue 互相覆盖。
     const handled = new Map(pending.map((p) => [p.id, p.updated_at]));
-    const after = await readPending();
-    await writePending(after.filter((p) => handled.get(p.id) !== p.updated_at));
+    await withQueueLock(async () => {
+      const after = await readPending();
+      await writePending(after.filter((p) => handled.get(p.id) !== p.updated_at));
+    });
 
     await clearLastError();
     return { pushed: toPush.length, unchanged, total: pending.length };

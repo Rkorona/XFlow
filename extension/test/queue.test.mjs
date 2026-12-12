@@ -95,13 +95,20 @@ function gatedServer() {
   const gate = new Promise((resolve) => {
     release = resolve;
   });
+  // `started` 在 flush 已经卡在那次读上时 resolve：测试靠它确定"快照已拍完"，不靠计时。
+  let signalStarted;
+  const started = new Promise((resolve) => {
+    signalStarted = resolve;
+  });
   let held = false;
   return {
     server,
+    started,
     release: () => release(),
     handler: (url, init) => {
       if (!held && String(url).includes('/contents/')) {
         held = true;
+        signalStarted();
         return gate.then(() => server.handler(url, init));
       }
       return server.handler(url, init);
@@ -111,13 +118,15 @@ function gatedServer() {
 
 test('flush 期间新入队的条目不会被清掉', async () => {
   await reset();
-  const { server, handler, release } = gatedServer();
+  const { server, handler, release, started } = gatedServer();
   fetchImpl = handler;
 
   await queue.enqueue(item('aaa', 'T1'));
   const flushing = queue.flush();
 
-  // flush 已经读到 pending=[aaa]，这时又收藏了一条
+  // 等 flush 真的拍完快照（pending=[aaa]）并卡在第一次读远端
+  await started;
+  // 这时又收藏了一条
   await queue.enqueue(item('bbb', 'T2'));
   release();
   const result = await flushing;
@@ -133,11 +142,12 @@ test('flush 期间新入队的条目不会被清掉', async () => {
 
 test('flushUntilGone 会补推被共享到旧批次、因而漏掉的条目', async () => {
   await reset();
-  const { server, handler, release } = gatedServer();
+  const { server, handler, release, started } = gatedServer();
   fetchImpl = handler;
 
   await queue.enqueue(item('aaa', 'T1'));
   const alarmFlush = queue.flush(); // 模拟 alarm 那一轮，先读到 [aaa]
+  await started;
   await queue.enqueue(item('bbb', 'T2'));
 
   const saving = queue.flushUntilGone(item('bbb', 'T2'));
@@ -176,4 +186,108 @@ test('未配置仓库时不清队列，也不报错', async () => {
     (await queue.readPending()).map((p) => p.id),
     ['ddd'],
   );
+});
+
+// ---- 并发：入队丢条目与两次提交 ----------------------------------------------------
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 把 `pending` 的第一次读取打成"读到旧值先不返回"，制造经典丢更新：
+ * A 读到 [] → B 读到 [] → B 写 [b] → A 写 [a]，b 就没了。没锁时这条必挂。
+ */
+function gatedFirstPendingRead() {
+  const local = globalThis.chrome.storage.local;
+  const original = local.get.bind(local);
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let first = true;
+  local.get = async (key) => {
+    const value = await original(key);
+    if (key === 'pending' && first) {
+      first = false;
+      await gate; // 拿着旧快照不返回
+    }
+    return value;
+  };
+  return { release: () => release(), restore: () => { local.get = original; } };
+}
+
+test('同一时刻两次入队不会互相覆盖（不丢条目）', async () => {
+  await reset();
+  const gated = gatedFirstPendingRead();
+  try {
+    const first = queue.enqueue(item('aaa', 'T1'));
+    await sleep(10); // 让第二个 enqueue 有机会去读 storage
+    const second = queue.enqueue(item('bbb', 'T2'));
+    await sleep(10);
+
+    gated.release();
+    await Promise.all([first, second]);
+
+    assert.deepEqual(
+      (await queue.readPending()).map((p) => p.id).sort(),
+      ['aaa', 'bbb'],
+      '两条都必须留在队列里',
+    );
+  } finally {
+    gated.restore();
+  }
+});
+
+test('两个上下文同时 flush 只产生一个 commit', async () => {
+  await reset();
+  // 另一个"扩展上下文"：同一个进程里的第二份 queue 模块实例，共享 storage/fetch
+  const otherContext = await import('../src/queue.js?context=2');
+  const { server, handler, release, started } = gatedServer();
+  fetchImpl = handler;
+
+  try {
+    await queue.enqueue(item('aaa', 'T1'));
+    const first = queue.flush();
+    await started; // 第一个上下文已经在推了
+
+    const second = await otherContext.flush();
+    assert.equal(second.pushed, 0);
+    assert.match(second.reason ?? '', /另一个上下文正在推送/, '抢不到推送轮次锁就让路，不要重复提交');
+
+    release();
+    const result = await first;
+    assert.equal(result.pushed, 1);
+    assert.deepEqual(server.pushed, ['items/aa/aaa.json'], '同一批文件只能被提交一次');
+  } finally {
+    release?.();
+  }
+});
+
+test('没有 navigator.locks 时退化成同上下文串行', async (t) => {
+  const proto = Object.getPrototypeOf(globalThis.navigator ?? {});
+  const descriptor = Object.getOwnPropertyDescriptor(proto, 'locks');
+  if (!descriptor) return t.skip('该运行时没有 navigator.locks，本身就走在退化路径上');
+
+  // 临时拿掉 Web Locks，模拟旧浏览器；退化后同一上下文里仍然不能并发读改写
+  Object.defineProperty(proto, 'locks', { value: undefined, configurable: true, writable: true });
+  try {
+    await reset();
+    const gated = gatedFirstPendingRead();
+    try {
+      const first = queue.enqueue(item('eee', 'T5'));
+      await sleep(10);
+      const second = queue.enqueue(item('fff', 'T6'));
+      await sleep(10);
+      gated.release();
+      await Promise.all([first, second]);
+
+      assert.deepEqual(
+        (await queue.readPending()).map((p) => p.id).sort(),
+        ['eee', 'fff'],
+      );
+    } finally {
+      gated.restore();
+    }
+  } finally {
+    Object.defineProperty(proto, 'locks', descriptor);
+  }
 });

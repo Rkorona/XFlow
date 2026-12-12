@@ -1,6 +1,12 @@
 import { GitHub } from './github.js';
 import * as queue from './queue.js';
 
+/**
+ * 选项页是独立上下文（≠ popup，≠ service worker）。它直接 import queue 而不走消息转发：
+ * `xflow:queue` / `xflow:flush` 两把 Web Lock 是跨上下文的，所以“在这里推送”与
+ * “popup 同时收藏”不会互相覆盖，也不会各提交一次。
+ */
+
 const $ = (id) => document.getElementById(id);
 
 function setStatus(text) {
