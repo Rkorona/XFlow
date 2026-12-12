@@ -152,9 +152,9 @@ class SyncEngine(
         // 仓库大到 GitHub 截断 tree 时，条目列表是不完整的：
         // 既不能据此判断"远端删了哪些文件"，也数不清变更，直接走 zipball 全量。
         if (snapshot.truncated) {
-            val applied = importZipball(client, head)
+            val (applied, unreadable) = importZipball(client, head)
             store.setKv(KEY_HEAD, head)
-            store.setKv(KEY_ETAG, ref.etag)
+            store.setKv(KEY_ETAG, etagIfComplete(unreadable == 0, ref.etag))
             return PullResult(applied, head)
         }
 
@@ -166,21 +166,41 @@ class SyncEngine(
         val changed = remote.filter { (path, sha) -> known[path] != sha }
         var applied = 0
 
+        // 解析失败的远端条目：既不写进 remoteBlobs，也不确认这一轮的 etag。
+        var unreadable = 0
+        // null = 这一轮不确认哪些 blob 已经同步过（保持原样，下次重试）
+        var confirmedBlobs: Map<String, String>? = remote
+
         if (remote.isNotEmpty() && (known.isEmpty() || changed.size > ZIPBALL_THRESHOLD)) {
             // 首次全量 / 另一台设备刚导入一大批：1 个请求拿全量，
             // 而不是 N 次 getBlob（N 大时直接撞 5000/h 主限额）。
-            applied = importZipball(client, head)
+            val result = importZipball(client, head)
+            applied = result.first
+            unreadable = result.second
+            // zipball 不告诉我们哪个文件坏了，整轮只能不确认
+            if (unreadable > 0) confirmedBlobs = null
         } else {
+            val bad = mutableSetOf<String>()
             for ((path, sha) in changed) {
                 val text = client.getBlobText(sha)
                 if (path == FolderFile.PATH) {
                     // 收藏夹注册表：与书签同规则逐条 LWW，本地未推送的改动不被覆盖
                     if (applyRemoteFolderFile(text)) applied++
                 } else {
-                    val item = runCatching { Item.fromJson(text) }.getOrNull() ?: continue
+                    val item = runCatching { Item.fromJson(text) }.getOrNull()
+                    if (item == null) {
+                        // 坏 JSON（别的客户端写坏/半截写入）不能当成"已同步"：
+                        // 记进 remoteBlobs 的话，下次它的 sha 就是 known，这条在这台设备上
+                        // 永远不再重试 = 静默丢失。留空让下一次同步重新拉它。
+                        bad += path
+                        continue
+                    }
                     if (applyRemote(item, sha)) applied++
                 }
             }
+            unreadable = bad.size
+            // 读不懂的 path 不进 known（下次仍是 changed）
+            confirmedBlobs = remote - bad
         }
 
         // 远端消失（被别的设备硬删）→ 本地跟着删，但保留未推送的改动。
@@ -190,11 +210,21 @@ class SyncEngine(
             store.deleteLocalIfClean(gone.mapNotNull { it.idFromPath() })
         }
 
-        store.replaceRemoteBlobs(remote)
+        confirmedBlobs?.let { store.replaceRemoteBlobs(it) }
         store.setKv(KEY_HEAD, head)
-        store.setKv(KEY_ETAG, ref.etag)
+        store.setKv(KEY_ETAG, etagIfComplete(unreadable == 0, ref.etag))
         return PullResult(applied, head)
     }
+
+    /**
+     * 这一轮有读不懂的远端条目时**不确认 etag**，下次同步才会真的重拉一次。
+     *
+     * 只在 known 里剔除那个 path 是不够的：下一次请求带的是同一个 etag，GitHub 直接
+     * 304，连 tree 都不读，坏条目就再也修不回来了。代价是每轮多一次 ref + tree 读
+     * （不产生 commit，不烧内容创建配额），换来"远端修好之后条目自己回来"。
+     */
+    private fun etagIfComplete(complete: Boolean, etag: String?): String? =
+        if (complete) etag else null
 
     /**
      * 合并一条远端条目（ADR 0010）。
@@ -568,8 +598,10 @@ class SyncEngine(
 
     // ---------------------------------------------------------------- 首次全量
 
-    private suspend fun importZipball(client: SyncClient, ref: String): Int {
+    /** @return (成功合并的条数, 读不懂的条目数) */
+    private suspend fun importZipball(client: SyncClient, ref: String): Pair<Int, Int> {
         var n = 0
+        var unreadable = 0
         client.downloadZipball(ref).use { zip: ZipInputStream ->
             while (true) {
                 val entry = zip.nextEntry ?: break
@@ -581,13 +613,14 @@ class SyncEngine(
                         val text = String(zip.readBytes(), Charsets.UTF_8)
                         val item = runCatching { Item.fromJson(text) }.getOrNull()
                         // 走统一的合并逻辑：本地有未推送改动时不能被全量倒入覆盖
-                        if (item != null && applyRemote(item, blobSha = "")) n++
+                        if (item == null) unreadable++
+                        else if (applyRemote(item, blobSha = "")) n++
                     }
                 }
                 zip.closeEntry()
             }
         }
-        return n
+        return n to unreadable
     }
 
     private fun parseInstant(s: String): Instant? = runCatching { Instant.parse(s) }.getOrNull()

@@ -158,6 +158,32 @@ class SyncEngineTest {
     }
 
     @Test
+    fun `an unparseable remote blob stays pending instead of being marked as synced`() = runBlocking {
+        val good = item("111111111111", "Good", dirty = false)
+        val goodPath = Canonicalizer.repoPathFor(good.id)
+        val badId = "222222222222"
+        val badPath = Canonicalizer.repoPathFor(badId)
+
+        git.seed(mapOf(goodPath to good.toJson(), badPath to "{ 半截写入"))
+        // 非空 known → 走逐 blob 的增量分支，而不是 zipball
+        store.remote[goodPath] = "blob-good"
+
+        engine.sync()
+
+        assertNull("坏 JSON 不能变成条目", store.items[badId])
+        assertNull("坏 blob 不能被记成已知，否则以后不会再重试", store.remote[badPath])
+        assertNull("有读不懂的条目时不确认 etag，否则 304 会把重试也挡掉", store.kv["sync.etag"])
+
+        // 远端修好（比如别的设备重写了这个文件）之后，下一次同步要把条目补回来
+        val fixed = item(badId, "Repaired", dirty = false)
+        git.seed(mapOf(badPath to fixed.toJson()))
+        engine.sync()
+
+        assertEquals("Repaired", store.items[badId]?.title)
+        assertNotNull("读完了就正常确认 etag", store.kv["sync.etag"])
+    }
+
+    @Test
     fun `304 short-circuits pull and still records success`() = runBlocking {
         val item = item("ffffffffffff", "Alpha")
         store.items[item.id] = item
