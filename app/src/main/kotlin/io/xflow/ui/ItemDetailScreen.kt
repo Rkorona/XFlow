@@ -138,11 +138,11 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
         }
     }
 
-    BackHandler(onBack = onBack)
-
     val colors = MaterialTheme.colorScheme
     val current = item
     if (!loaded || current == null) {
+        // 还没加载完 / 条目已不存在：没有可提交的分类改动，直接交还给上层导航。
+        BackHandler(onBack = onBack)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -165,6 +165,39 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
         }
         return
     }
+
+    /**
+     * 这一页有三种保存语义（收藏/已读即时写库、笔记自带保存按钮），分类改动是唯一“待提交”的，
+     * 所以退出前要问一句：本地值跟库里的值差异（trim 后比）就是待提交内容。
+     */
+    fun hasPendingEdits(base: Item): Boolean {
+        val storedTags = base.tags.map { it.trim() }.toSet()
+        val storedCollections = base.collections.map { it.trim() }.toSet()
+        return title.value.trim() != base.title.orEmpty().trim() ||
+            excerpt.value.trim() != base.excerpt.orEmpty().trim() ||
+            tagSelection.map { it.trim() }.toSet() != storedTags ||
+            collectionSelection.map { it.trim() }.toSet() != storedCollections
+    }
+
+    /**
+     * 离开详情页的唯一出口：有未保存的分类/标题改动就先落库再返回。
+     * 系统返回、Hero 返回按钮、「保存并返回」都走这里，不允许两条路径两种行为。
+     * [AppViewModel.save] 是异步的，不必等它写完再返回（现有行为一致）；墓碑不可编辑，直接退。
+     */
+    fun commitAndLeave() {
+        if (!current.deleted && hasPendingEdits(current)) {
+            vm.save(
+                item = current,
+                title = title.value,
+                excerpt = excerpt.value,
+                tags = tagSelection.toList(),
+                collections = collectionSelection.toList(),
+            )
+        }
+        onBack()
+    }
+
+    BackHandler { commitAndLeave() }
 
     val openInBrowser = {
         runCatching {
@@ -204,7 +237,7 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
             DetailHeroCover(
                 item = current,
                 showMoreMenu = showMoreMenu,
-                onBack = onBack,
+                onBack = { commitAndLeave() },
                 onToggleMore = { showMoreMenu = it },
                 onOpenBrowser = openInBrowser,
                 onCopyLink = copyLink,
@@ -495,22 +528,13 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
             ) {
                 if (!current.deleted) {
                     Button(
-                        onClick = {
-                            vm.save(
-                                item = current,
-                                title = title.value,
-                                excerpt = excerpt.value,
-                                tags = tagSelection.toList(),
-                                collections = collectionSelection.toList(),
-                            )
-                            onBack()
-                        },
+                        onClick = { commitAndLeave() },
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("保存修改")
+                        Text("保存并返回")
                     }
                     FilledTonalButton(
                         onClick = openInBrowser,

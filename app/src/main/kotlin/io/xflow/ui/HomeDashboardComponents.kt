@@ -360,7 +360,8 @@ internal fun DashboardBentoHub(
                                 )
                             }
                         }
-                    } else {
+                    } else if (totalCount > 0) {
+                        // 库里空空如也时「已全部归类」是句假话，只在真有收藏时才说。
                         Text(
                             text = "已全部归类",
                             style = MaterialTheme.typography.labelSmall,

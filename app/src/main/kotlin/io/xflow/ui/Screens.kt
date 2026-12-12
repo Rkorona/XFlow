@@ -35,6 +35,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -62,6 +64,46 @@ sealed interface Screen {
 /** 描述页面层级变化的方向；顶层页签互切不使用层级滑动。 */
 private enum class ScreenMotion { TopLevel, Forward, Backward }
 
+/**
+ * 把当前页面编码成稳定字符串存进 saved state。
+ *
+ * 转屏会重建 Activity（没声明 `configChanges`，故意的：加它会让 Compose 资源不重建），
+ * 不存的话在详情页或子收藏夹里转一下屏幕就掉回首页。未知值回落到首页，不抛异常。
+ *
+ * `save` 用穷举 `when(Screen)` 而不是查表：新增页签时编译器会提醒这里补分支。
+ */
+private val ScreenSaver: Saver<Screen, String> = Saver(
+    save = { screen ->
+        when (screen) {
+            Screen.BookmarkList -> "list"
+            Screen.Collections -> "collections"
+            Screen.Settings -> "settings"
+            Screen.Trash -> "trash"
+            Screen.Tags -> "tags"
+            Screen.Duplicates -> "duplicates"
+            Screen.BrokenLinks -> "broken"
+            is Screen.FolderPage -> "folder:${screen.id}"
+            is Screen.Detail -> "detail:${screen.id}"
+        }
+    },
+    restore = { value ->
+        when (value) {
+            "list" -> Screen.BookmarkList
+            "collections" -> Screen.Collections
+            "settings" -> Screen.Settings
+            "trash" -> Screen.Trash
+            "tags" -> Screen.Tags
+            "duplicates" -> Screen.Duplicates
+            "broken" -> Screen.BrokenLinks
+            else -> when {
+                value.startsWith("folder:") -> Screen.FolderPage(value.removePrefix("folder:"))
+                value.startsWith("detail:") -> Screen.Detail(value.removePrefix("detail:"))
+                else -> Screen.BookmarkList
+            }
+        }
+    },
+)
+
 private fun Screen.isTopLevelDestination(): Boolean = when (this) {
     Screen.BookmarkList, Screen.Collections, Screen.Settings -> true
     is Screen.FolderPage, is Screen.Detail, Screen.Trash, Screen.Tags, Screen.Duplicates, Screen.BrokenLinks -> false
@@ -70,7 +112,9 @@ private fun Screen.isTopLevelDestination(): Boolean = when (this) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun XFlowRoot(vm: AppViewModel) {
-    var screen by remember { mutableStateOf<Screen>(Screen.BookmarkList) }
+    var screen by rememberSaveable(stateSaver = ScreenSaver) {
+        mutableStateOf<Screen>(Screen.BookmarkList)
+    }
     var screenMotion by remember { mutableStateOf(ScreenMotion.TopLevel) }
     fun navigateTo(target: Screen, motion: ScreenMotion) {
         if (target != screen) {
@@ -88,10 +132,14 @@ fun XFlowRoot(vm: AppViewModel) {
     val navScrollBehavior = FloatingToolbarDefaults.exitAlwaysScrollBehavior(
         exitDirection = FloatingToolbarExitDirection.Bottom,
     )
-    /** 从详情页返回时回哪个页面（从首页或某个收藏夹页进来都可能）。 */
-    var detailReturn by remember { mutableStateOf<Screen>(Screen.BookmarkList) }
+    /** 从详情页返回时回哪个页面（从首页或某个收藏夹页进来都可能）。同样要能过转屏。 */
+    var detailReturn by rememberSaveable(stateSaver = ScreenSaver) {
+        mutableStateOf<Screen>(Screen.BookmarkList)
+    }
     /** 回收站可以从收藏夹页进，也可以从首页第二张卡片进，返回要回到来的地方。 */
-    var trashReturn by remember { mutableStateOf<Screen>(Screen.Collections) }
+    var trashReturn by rememberSaveable(stateSaver = ScreenSaver) {
+        mutableStateOf<Screen>(Screen.Collections)
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val status by vm.status.collectAsStateWithLifecycle()

@@ -19,16 +19,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
@@ -43,16 +49,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.xflow.data.Folder
 import kotlinx.coroutines.delay
 
-private const val AUTO_FINISH_SECONDS = 6
+private const val AUTO_FINISH_SECONDS = 10
 
 /**
  * M3E 系统分享接收面板：
  * 顶部手柄 + 倒计时胶囊 + 网页预览卡 + 变形胶囊标签/收藏夹选择器 + 主操作按钮。
+ *
+ * 倒计时只服务「什么都不做就关掉」的场景：一旦用户点过胶囊或开始输入标签，
+ * 倒计时就停下来（胶囊变成静态提示），不抢用户手上的操作。
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -65,19 +75,36 @@ internal fun ShareTargetScreen(
     initialTags: List<String>,
     initialCollections: List<String>,
     onFinish: (tags: List<String>, folders: List<String>) -> Unit,
+    onCancel: () -> Unit,
 ) {
     var pickedTags by remember { mutableStateOf(initialTags.toSet()) }
     var pickedFolders by remember { mutableStateOf(initialCollections.toSet()) }
     var remaining by remember { mutableIntStateOf(AUTO_FINISH_SECONDS) }
-    var interaction by remember { mutableIntStateOf(0) }
+    // 用户碰过任何一个选择器或输入框之后就不再自动收藏（见 idle）
+    var touched by remember { mutableStateOf(false) }
+    var tagDraft by remember { mutableStateOf("") }
 
-    LaunchedEffect(interaction) {
+    val confirmVerb = if (existing) "更新归类" else "立即收藏"
+    val idle = !touched && tagDraft.isBlank()
+
+    LaunchedEffect(idle) {
+        if (!idle) return@LaunchedEffect
         remaining = AUTO_FINISH_SECONDS
         while (remaining > 0) {
             delay(1_000)
             remaining -= 1
         }
         onFinish(pickedTags.toList(), pickedFolders.toList())
+    }
+
+    /** 与 AppViewModel.save 同一套清洗：trim 后按小写去重，避免出现大小写重复标签。 */
+    val addTag: (String) -> Unit = { raw ->
+        val clean = raw.trim()
+        if (clean.isNotEmpty()) {
+            pickedTags = (pickedTags + clean).distinctBy { it.lowercase() }.toSet()
+            tagDraft = ""
+            touched = true
+        }
     }
 
     val colors = MaterialTheme.colorScheme
@@ -106,6 +133,7 @@ internal fun ShareTargetScreen(
             Column(
                 modifier = Modifier
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -157,7 +185,8 @@ internal fun ShareTargetScreen(
                         color = colors.secondaryContainer,
                     ) {
                         Text(
-                            text = "${remaining}s",
+                            // 只给一个「6s」看不出会发生什么；写清楚是“自动收藏”。
+                            text = if (idle) "${remaining}s 后自动收藏" else "点「$confirmVerb」完成",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.onSecondaryContainer,
@@ -181,19 +210,23 @@ internal fun ShareTargetScreen(
                     )
                 }
 
-                if (tags.isNotEmpty()) {
-                    SectionLabel("标签")
+                // 标签区永远渲染：新用户没有一条标签时也能当场建一个，而不是只有一个「立即收藏」。
+                SectionLabel("标签")
+                val visibleTags = remember(tags, pickedTags) {
+                    (tags + pickedTags).distinctBy { it.lowercase() }.sorted()
+                }
+                if (visibleTags.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        tags.forEach { tag ->
+                        visibleTags.forEach { tag ->
                             val picked = tag in pickedTags
                             ToggleButton(
                                 checked = picked,
                                 onCheckedChange = {
                                     pickedTags = if (picked) pickedTags - tag else pickedTags + tag
-                                    interaction++
+                                    touched = true
                                 },
                                 shapes = pillToggleShapes(),
                                 colors = toggleColors,
@@ -211,9 +244,48 @@ internal fun ShareTargetScreen(
                         }
                     }
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = tagDraft,
+                        onValueChange = { tagDraft = it },
+                        placeholder = {
+                            Text(
+                                text = if (visibleTags.isEmpty()) {
+                                    "输入标签名，回车创建"
+                                } else {
+                                    "再加一个标签"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.large,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { addTag(tagDraft) }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalButton(
+                        onClick = { addTag(tagDraft) },
+                        enabled = tagDraft.isNotBlank(),
+                        shape = CircleShape,
+                    ) {
+                        Text("添加")
+                    }
+                }
 
-                if (folders.isNotEmpty()) {
-                    SectionLabel("收藏夹")
+                // 收藏夹区同样永远渲染：空的时候给一句可行动的提示，不留空白断层。
+                SectionLabel("收藏夹")
+                if (folders.isEmpty()) {
+                    Text(
+                        text = "还没有收藏夹，先在 App 里建一个，或直接收藏。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                } else {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -228,7 +300,7 @@ internal fun ShareTargetScreen(
                                     } else {
                                         pickedFolders + candidate.path
                                     }
-                                    interaction++
+                                    touched = true
                                 },
                                 shapes = pillToggleShapes(),
                                 colors = toggleColors,
@@ -245,20 +317,29 @@ internal fun ShareTargetScreen(
                     }
                 }
 
-                Button(
-                    onClick = { onFinish(pickedTags.toList(), pickedFolders.toList()) },
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (existing) "更新归类" else "立即收藏")
+                    Button(
+                        onClick = { onFinish(pickedTags.toList(), pickedFolders.toList()) },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(confirmVerb)
+                    }
+                    // 显式放弃入口：不用等倒计时，也不用猜返回键会怎样。
+                    TextButton(onClick = onCancel, shape = CircleShape) {
+                        Text("取消")
+                    }
                 }
             }
         }

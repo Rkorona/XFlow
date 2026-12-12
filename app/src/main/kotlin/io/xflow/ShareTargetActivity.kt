@@ -2,6 +2,7 @@ package io.xflow
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,7 +21,8 @@ import kotlinx.coroutines.launch
  *
  * 流程分成两段：
  *  1. 解析出 URL 后**立即落库**，进程被杀也不会丢；
- *  2. 再弹一个 6 秒的归类面板（标签/收藏夹），不操作就按当前选择结束。
+ *  2. 再弹一个归类面板（标签/收藏夹），不操作约 10 秒后按当前选择结束；
+ *     用户一旦动手选标签/收藏夹或写字，倒计时就不再抢操作，由「立即收藏」或「取消」收尾。
  *
  * 面板只负责归类；标题/摘要仍由 MetadataWorker 后台补。这样既保留原来的一键收藏，
  * 又不用「先存进默认位置、回头再进 App 整理」。
@@ -32,6 +34,9 @@ class ShareTargetActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 面板里有内联的新建标签输入框，而 windowIsTranslucent 的窗口不会替 adjustResize 让位，
+        // 显式声明 ADJUST_PAN：键盘弹出时整窗上移，输入框不会被盖住。
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
 
         val subject = intent?.getStringExtra(Intent.EXTRA_SUBJECT)
         val text = intent?.getStringExtra(Intent.EXTRA_TEXT)
@@ -90,6 +95,13 @@ class ShareTargetActivity : ComponentActivity() {
                         initialCollections = target.collections,
                         onFinish = { pickedTags, pickedFolders ->
                             finishWith(target, pickedTags, pickedFolders, existingLive)
+                        },
+                        // 取消 = 不改归类直接结束；条目本身在第一步已经落库（ADR 0002 的设计）。
+                        onCancel = {
+                            if (!finishing) {
+                                finishing = true
+                                finish()
+                            }
                         },
                     )
                 }

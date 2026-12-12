@@ -346,6 +346,9 @@ internal fun BookmarkListScreen(
                                 parsedQuery.site != null || parsedQuery.untagged || parsedQuery.unfiled ||
                                 parsedQuery.favorite || parsedQuery.readState != null ||
                                 parsedQuery.highlighted || parsedQuery.broken,
+                            // 没配置仓库才提示「连接同步」：老用户不该被这条 CTA 干扰。
+                            onAdd = { showAddDialog = true },
+                            onConfigure = if (!configured) onOpenSettings else null,
                             modifier = Modifier.animateItem(
                                 fadeInSpec = itemEnter,
                                 placementSpec = itemPlacement,

@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -35,9 +37,11 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -380,8 +384,18 @@ internal fun SelectionFloatingToolbar(
     }
 }
 
+/**
+ * 空态。真空库（既没搜索词也没筛选）时会渲染一条可执行的出口：
+ * 新建收藏 + 连接同步；搜不到东西时保持纯提示，不塞按钮。
+ */
 @Composable
-internal fun EmptyState(query: String, hasFilter: Boolean, modifier: Modifier = Modifier) {
+internal fun EmptyState(
+    query: String,
+    hasFilter: Boolean,
+    modifier: Modifier = Modifier,
+    onAdd: (() -> Unit)? = null,
+    onConfigure: (() -> Unit)? = null,
+) {
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -423,5 +437,31 @@ internal fun EmptyState(query: String, hasFilter: Boolean, modifier: Modifier = 
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // 只有「真空库」才给按钮：搜不到结果时再点「添加书签」没有意义。
+        if (query.isBlank() && !hasFilter && (onAdd != null || onConfigure != null)) {
+            Spacer(Modifier.height(16.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                onAdd?.let { add ->
+                    Button(onClick = add, shape = CircleShape) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("添加书签")
+                    }
+                }
+                // 已配置仓库的老用户看不到这一条（调用点传 null）。
+                onConfigure?.let { configure ->
+                    FilledTonalButton(onClick = configure, shape = CircleShape) {
+                        Text("连接 GitHub 同步")
+                    }
+                }
+            }
+        }
     }
 }
