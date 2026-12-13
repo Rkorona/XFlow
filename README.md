@@ -45,8 +45,8 @@ python3 tools/gen_spec.py          # 重新生成 docs/spec/canonicalize-v1.{jso
 
 1. 建一个**私有仓库**（不要用 Gist：secret gist 不是私有的，只是"未列出"）
 2. 建一个 fine-grained PAT：只授权这个仓库；`Contents: Read and write`；建议 1 年
-3. App 右上角头像进设置页：在「GitHub 仓库」填 owner / 仓库名 / 分支 / PAT，
-   点顶部「同步状态」卡片里的「保存并同步」（会立刻同步一次）；想单独验证连通性与写权限时
+3. App 右上角头像进设置页 →「GitHub 仓库与同步」：填 owner / 仓库名 / 分支 / PAT，
+   点同步卡片里的「保存并同步」（会立刻同步一次）；想单独验证连通性与写权限时
    再点「测试」（它读的是已保存的配置，不是输入框草稿）。
 
 PAT 用 Keystore 里的 AES-256-GCM 密钥加密后存 SharedPreferences，明文不落盘。
