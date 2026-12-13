@@ -1,6 +1,7 @@
 package io.xflow.ui
 
 import androidx.lifecycle.viewModelScope
+import io.xflow.ui.theme.AppTheme
 import kotlinx.coroutines.launch
 
 // 视图模型：同步设置与连通性测试。
@@ -43,4 +44,8 @@ fun AppViewModel.clearToken() {
     container.settings.token = null
     refreshGithubOwner()
     announce("已清除 PAT")
+}
+
+fun AppViewModel.setAppTheme(theme: AppTheme) {
+    container.settings.appThemeId = theme.id
 }

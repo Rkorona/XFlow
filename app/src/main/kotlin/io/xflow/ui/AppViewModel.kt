@@ -7,11 +7,16 @@ import io.xflow.data.Folder
 import io.xflow.data.Item
 import io.xflow.data.SyncRecord
 import io.xflow.data.deriveFolders
+import io.xflow.ui.theme.AppTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -106,6 +111,11 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     val status = _status.asStateFlow()
 
     val settings get() = container.settings
+
+    /** 当前主题：设置页改 `appThemeId` 后映射成枚举，全 App 共用这一份 StateFlow。 */
+    val appTheme: StateFlow<AppTheme> = settings.appThemeIdFlow
+        .map(AppTheme::fromId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppTheme.fromId(settings.appThemeId))
 
     /** 已配置同步时的仓库 owner，首页右上角用它加载 GitHub 头像；未配置为 null。 */
     private val _githubOwner = MutableStateFlow<String?>(null)

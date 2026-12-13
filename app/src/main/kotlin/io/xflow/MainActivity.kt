@@ -5,8 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.xflow.data.sync.SyncWorker
 import io.xflow.ui.AppViewModel
 import io.xflow.ui.flushPendingPush
@@ -29,7 +31,8 @@ class MainActivity : ComponentActivity() {
         SyncWorker.schedulePeriodic(this)
 
         setContent {
-            XFlowTheme {
+            val appTheme by vm.appTheme.collectAsStateWithLifecycle()
+            XFlowTheme(appTheme = appTheme) {
                 XFlowRoot(vm)
             }
         }

@@ -6,6 +6,9 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import io.xflow.data.net.GitHubConfig
 import io.xflow.data.sync.SyncSettings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.security.KeyStore
 import java.util.UUID
@@ -67,6 +70,20 @@ class Settings(context: Context) : SyncSettings {
 
     private val prefs = context.getSharedPreferences("xflow", Context.MODE_PRIVATE)
     private val box = SecretBox()
+    private val _appThemeId = MutableStateFlow(normalizeThemeId(prefs.getString(KEY_APP_THEME, null)))
+    val appThemeIdFlow: StateFlow<String> = _appThemeId.asStateFlow()
+
+    var appThemeId: String
+        get() = _appThemeId.value
+        set(value) {
+            val normalized = normalizeThemeId(value)
+            prefs.edit().putString(KEY_APP_THEME, normalized).apply()
+            _appThemeId.value = normalized
+        }
+
+    /** 空白/脏值一律回落到默认主题，别把无效 id 一路带到主题解析。 */
+    private fun normalizeThemeId(raw: String?): String =
+        raw?.trim().orEmpty().ifBlank { DEFAULT_APP_THEME }
 
     var owner: String
         get() = prefs.getString(KEY_OWNER, "") ?: ""
@@ -210,5 +227,7 @@ class Settings(context: Context) : SyncSettings {
         const val KEY_TOKEN = "token"
         const val KEY_LAST_SYNC = "last_sync"
         const val KEY_LAST_RECORD = "last_sync_record"
+        const val KEY_APP_THEME = "app_theme"
+        const val DEFAULT_APP_THEME = "silicon_teal"
     }
 }

@@ -59,6 +59,9 @@ sealed interface Screen {
     data object Duplicates : Screen
     data object BrokenLinks : Screen
     data object Settings : Screen
+    data object SettingsAppearance : Screen
+    data object SettingsSync : Screen
+    data object SettingsData : Screen
 }
 
 /** 描述页面层级变化的方向；顶层页签互切不使用层级滑动。 */
@@ -78,6 +81,9 @@ private val ScreenSaver: Saver<Screen, String> = Saver(
             Screen.BookmarkList -> "list"
             Screen.Collections -> "collections"
             Screen.Settings -> "settings"
+            Screen.SettingsAppearance -> "settings_appearance"
+            Screen.SettingsSync -> "settings_sync"
+            Screen.SettingsData -> "settings_data"
             Screen.Trash -> "trash"
             Screen.Tags -> "tags"
             Screen.Duplicates -> "duplicates"
@@ -91,6 +97,9 @@ private val ScreenSaver: Saver<Screen, String> = Saver(
             "list" -> Screen.BookmarkList
             "collections" -> Screen.Collections
             "settings" -> Screen.Settings
+            "settings_appearance" -> Screen.SettingsAppearance
+            "settings_sync" -> Screen.SettingsSync
+            "settings_data" -> Screen.SettingsData
             "trash" -> Screen.Trash
             "tags" -> Screen.Tags
             "duplicates" -> Screen.Duplicates
@@ -106,7 +115,9 @@ private val ScreenSaver: Saver<Screen, String> = Saver(
 
 private fun Screen.isTopLevelDestination(): Boolean = when (this) {
     Screen.BookmarkList, Screen.Collections, Screen.Settings -> true
-    is Screen.FolderPage, is Screen.Detail, Screen.Trash, Screen.Tags, Screen.Duplicates, Screen.BrokenLinks -> false
+    is Screen.FolderPage, is Screen.Detail, Screen.Trash, Screen.Tags,
+    Screen.Duplicates, Screen.BrokenLinks,
+    Screen.SettingsAppearance, Screen.SettingsSync, Screen.SettingsData -> false
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
@@ -311,12 +322,12 @@ fun XFlowRoot(vm: AppViewModel) {
 
                         Screen.Duplicates -> DuplicatesScreen(
                             vm = vm,
-                            onBack = { navigateTo(Screen.Settings, ScreenMotion.Backward) },
+                            onBack = { navigateTo(Screen.SettingsData, ScreenMotion.Backward) },
                         )
 
                         Screen.BrokenLinks -> BrokenLinksScreen(
                             vm = vm,
-                            onBack = { navigateTo(Screen.Settings, ScreenMotion.Backward) },
+                            onBack = { navigateTo(Screen.SettingsData, ScreenMotion.Backward) },
                             onOpenItem = { id ->
                                 detailReturn = Screen.BrokenLinks
                                 navigateTo(Screen.Detail(id), ScreenMotion.Forward)
@@ -340,7 +351,30 @@ fun XFlowRoot(vm: AppViewModel) {
 
                         Screen.Settings -> SettingsScreen(
                             vm = vm,
-                            onBack = { navigateTo(Screen.BookmarkList, ScreenMotion.TopLevel) },
+                            onOpenAppearance = {
+                                navigateTo(Screen.SettingsAppearance, ScreenMotion.Forward)
+                            },
+                            onOpenSyncConfig = {
+                                navigateTo(Screen.SettingsSync, ScreenMotion.Forward)
+                            },
+                            onOpenDataMaintenance = {
+                                navigateTo(Screen.SettingsData, ScreenMotion.Forward)
+                            },
+                        )
+
+                        Screen.SettingsAppearance -> SettingsAppearanceScreen(
+                            vm = vm,
+                            onBack = { navigateTo(Screen.Settings, ScreenMotion.Backward) },
+                        )
+
+                        Screen.SettingsSync -> SettingsSyncScreen(
+                            vm = vm,
+                            onBack = { navigateTo(Screen.Settings, ScreenMotion.Backward) },
+                        )
+
+                        Screen.SettingsData -> SettingsDataScreen(
+                            vm = vm,
+                            onBack = { navigateTo(Screen.Settings, ScreenMotion.Backward) },
                             onOpenDuplicates = {
                                 navigateTo(Screen.Duplicates, ScreenMotion.Forward)
                             },

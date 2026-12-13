@@ -6,6 +6,8 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import io.xflow.data.Folder
 import io.xflow.data.Item
@@ -13,6 +15,7 @@ import io.xflow.data.deriveFolders
 import io.xflow.data.ensureFolderChain
 import io.xflow.data.meta.MetadataWorker
 import io.xflow.ui.ShareTargetScreen
+import io.xflow.ui.theme.AppTheme
 import io.xflow.ui.theme.XFlowTheme
 import kotlinx.coroutines.launch
 
@@ -84,7 +87,8 @@ class ShareTargetActivity : ComponentActivity() {
             if (isFinishing || isDestroyed) return@launch
 
             setContent {
-                XFlowTheme {
+                val appThemeId by container.settings.appThemeIdFlow.collectAsStateWithLifecycle()
+                XFlowTheme(appTheme = AppTheme.fromId(appThemeId)) {
                     ShareTargetScreen(
                         title = target.title ?: parsedTitle ?: "未命名收藏",
                         host = item.host,

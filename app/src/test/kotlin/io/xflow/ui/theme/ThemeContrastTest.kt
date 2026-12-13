@@ -1,6 +1,7 @@
 package io.xflow.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -75,5 +76,58 @@ class ThemeContrastTest {
         assertTrue("主色亮度应低于 0.06", luminance(PrimaryLight) < 0.06)
         assertTrue("浅色底应接近白", luminance(SurfaceLight) > 0.85)
         assertTrue("暗色底应接近黑", luminance(SurfaceDark) < 0.02)
+    }
+
+    @Test
+    fun terracottaLightSchemeStaysReadable() {
+        // 正文与次级文字
+        assertPair("body", TerracottaOnSurfaceLight, TerracottaSurfaceLight)
+        assertPair("body / 卡片", TerracottaOnSurfaceLight, TerracottaSurfaceContainerHighLight)
+        assertPair("secondary", TerracottaOnSurfaceVariantLight, TerracottaSurfaceLight)
+        // 主色：链接、强调文字、选中项
+        assertPair("primary / surface", TerracottaPrimaryLight, TerracottaSurfaceLight)
+        assertPair("primary / 卡片", TerracottaPrimaryLight, TerracottaSurfaceContainerHighLight)
+        assertPair("onPrimary / primary", TerracottaOnPrimaryLight, TerracottaPrimaryLight)
+        // 容器上的文字
+        assertPair("onPrimaryContainer / primaryContainer", TerracottaOnPrimaryContainerLight, TerracottaPrimaryContainerLight)
+        assertPair("onSecondaryContainer / secondaryContainer", TerracottaOnSecondaryContainerLight, TerracottaSecondaryContainerLight)
+        assertPair("onTertiaryContainer / tertiaryContainer", TerracottaOnTertiaryContainerLight, TerracottaTertiaryContainerLight)
+        // 描边、错误色
+        assertPair("outline / surface", TerracottaOutlineLight, TerracottaSurfaceLight, min = 3.0)
+        assertPair("error / surface", TerracottaErrorLight, TerracottaSurfaceLight)
+        assertPair("onErrorContainer / errorContainer", TerracottaOnErrorContainerLight, TerracottaErrorContainerLight)
+    }
+
+    @Test
+    fun terracottaDarkSchemeStaysReadable() {
+        assertPair("body", TerracottaOnSurfaceDark, TerracottaSurfaceDark)
+        assertPair("body / 卡片", TerracottaOnSurfaceDark, TerracottaSurfaceContainerHighDark)
+        assertPair("secondary", TerracottaOnSurfaceVariantDark, TerracottaSurfaceDark)
+        assertPair("primary / surface", TerracottaPrimaryDark, TerracottaSurfaceDark)
+        assertPair("primary / 卡片", TerracottaPrimaryDark, TerracottaSurfaceContainerHighDark)
+        assertPair("onPrimary / primary", TerracottaOnPrimaryDark, TerracottaPrimaryDark)
+        assertPair("onPrimaryContainer / primaryContainer", TerracottaOnPrimaryContainerDark, TerracottaPrimaryContainerDark)
+        assertPair("onSecondaryContainer / secondaryContainer", TerracottaOnSecondaryContainerDark, TerracottaSecondaryContainerDark)
+        assertPair("onTertiaryContainer / tertiaryContainer", TerracottaOnTertiaryContainerDark, TerracottaTertiaryContainerDark)
+        assertPair("outline / surface", TerracottaOutlineDark, TerracottaSurfaceDark, min = 3.0)
+        assertPair("error / surface", TerracottaErrorDark, TerracottaSurfaceDark)
+        assertPair("onErrorContainer / errorContainer", TerracottaOnErrorContainerDark, TerracottaErrorContainerDark)
+    }
+
+    @Test
+    fun terracottaKeepsItsWeight() {
+        assertTrue(
+            "赤陶主色应比主容器更深",
+            luminance(TerracottaPrimaryLight) < luminance(TerracottaPrimaryContainerLight),
+        )
+        assertTrue("赤陶浅色纸底应接近暖白", luminance(TerracottaSurfaceLight) > 0.85)
+        assertTrue("赤陶暗色底应接近炭黑", luminance(TerracottaSurfaceDark) < 0.02)
+    }
+
+    @Test
+    fun appThemeFromIdFallsBackToSiliconTeal() {
+        assertEquals(AppTheme.SILICON_TEAL, AppTheme.fromId(null))
+        assertEquals(AppTheme.SILICON_TEAL, AppTheme.fromId("unknown"))
+        assertEquals(AppTheme.TERRACOTTA, AppTheme.fromId("terracotta"))
     }
 }

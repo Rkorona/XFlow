@@ -3,6 +3,7 @@ package io.xflow.ui.theme
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -132,6 +133,110 @@ private val DarkColorScheme = expressiveLightColorScheme().copy(
     surfaceContainerHighest = SurfaceContainerHighestDark,
 )
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private val TerracottaLightColorScheme = expressiveLightColorScheme().copy(
+    primary = TerracottaPrimaryLight,
+    onPrimary = TerracottaOnPrimaryLight,
+    primaryContainer = TerracottaPrimaryContainerLight,
+    onPrimaryContainer = TerracottaOnPrimaryContainerLight,
+    inversePrimary = TerracottaInversePrimaryLight,
+    secondary = TerracottaSecondaryLight,
+    onSecondary = TerracottaOnSecondaryLight,
+    secondaryContainer = TerracottaSecondaryContainerLight,
+    onSecondaryContainer = TerracottaOnSecondaryContainerLight,
+    tertiary = TerracottaTertiaryLight,
+    onTertiary = TerracottaOnTertiaryLight,
+    tertiaryContainer = TerracottaTertiaryContainerLight,
+    onTertiaryContainer = TerracottaOnTertiaryContainerLight,
+    primaryFixed = TerracottaPrimaryFixed,
+    primaryFixedDim = TerracottaPrimaryFixedDim,
+    onPrimaryFixed = TerracottaOnPrimaryFixed,
+    onPrimaryFixedVariant = TerracottaOnPrimaryFixedVariant,
+    secondaryFixed = TerracottaSecondaryFixed,
+    secondaryFixedDim = TerracottaSecondaryFixedDim,
+    onSecondaryFixed = TerracottaOnSecondaryFixed,
+    onSecondaryFixedVariant = TerracottaOnSecondaryFixedVariant,
+    tertiaryFixed = TerracottaTertiaryFixed,
+    tertiaryFixedDim = TerracottaTertiaryFixedDim,
+    onTertiaryFixed = TerracottaOnTertiaryFixed,
+    onTertiaryFixedVariant = TerracottaOnTertiaryFixedVariant,
+    error = TerracottaErrorLight,
+    onError = TerracottaOnErrorLight,
+    errorContainer = TerracottaErrorContainerLight,
+    onErrorContainer = TerracottaOnErrorContainerLight,
+    background = TerracottaBackgroundLight,
+    onBackground = TerracottaOnBackgroundLight,
+    surface = TerracottaSurfaceLight,
+    onSurface = TerracottaOnSurfaceLight,
+    surfaceVariant = TerracottaSurfaceVariantLight,
+    onSurfaceVariant = TerracottaOnSurfaceVariantLight,
+    surfaceTint = TerracottaSurfaceTintLight,
+    inverseSurface = TerracottaInverseSurfaceLight,
+    inverseOnSurface = TerracottaInverseOnSurfaceLight,
+    outline = TerracottaOutlineLight,
+    outlineVariant = TerracottaOutlineVariantLight,
+    scrim = TerracottaScrimLight,
+    surfaceDim = TerracottaSurfaceDimLight,
+    surfaceBright = TerracottaSurfaceBrightLight,
+    surfaceContainerLowest = TerracottaSurfaceContainerLowestLight,
+    surfaceContainerLow = TerracottaSurfaceContainerLowLight,
+    surfaceContainer = TerracottaSurfaceContainerLight,
+    surfaceContainerHigh = TerracottaSurfaceContainerHighLight,
+    surfaceContainerHighest = TerracottaSurfaceContainerHighestLight,
+)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private val TerracottaDarkColorScheme = expressiveLightColorScheme().copy(
+    primary = TerracottaPrimaryDark,
+    onPrimary = TerracottaOnPrimaryDark,
+    primaryContainer = TerracottaPrimaryContainerDark,
+    onPrimaryContainer = TerracottaOnPrimaryContainerDark,
+    inversePrimary = TerracottaInversePrimaryDark,
+    secondary = TerracottaSecondaryDark,
+    onSecondary = TerracottaOnSecondaryDark,
+    secondaryContainer = TerracottaSecondaryContainerDark,
+    onSecondaryContainer = TerracottaOnSecondaryContainerDark,
+    tertiary = TerracottaTertiaryDark,
+    onTertiary = TerracottaOnTertiaryDark,
+    tertiaryContainer = TerracottaTertiaryContainerDark,
+    onTertiaryContainer = TerracottaOnTertiaryContainerDark,
+    primaryFixed = TerracottaPrimaryFixed,
+    primaryFixedDim = TerracottaPrimaryFixedDim,
+    onPrimaryFixed = TerracottaOnPrimaryFixed,
+    onPrimaryFixedVariant = TerracottaOnPrimaryFixedVariant,
+    secondaryFixed = TerracottaSecondaryFixed,
+    secondaryFixedDim = TerracottaSecondaryFixedDim,
+    onSecondaryFixed = TerracottaOnSecondaryFixed,
+    onSecondaryFixedVariant = TerracottaOnSecondaryFixedVariant,
+    tertiaryFixed = TerracottaTertiaryFixed,
+    tertiaryFixedDim = TerracottaTertiaryFixedDim,
+    onTertiaryFixed = TerracottaOnTertiaryFixed,
+    onTertiaryFixedVariant = TerracottaOnTertiaryFixedVariant,
+    error = TerracottaErrorDark,
+    onError = TerracottaOnErrorDark,
+    errorContainer = TerracottaErrorContainerDark,
+    onErrorContainer = TerracottaOnErrorContainerDark,
+    background = TerracottaBackgroundDark,
+    onBackground = TerracottaOnBackgroundDark,
+    surface = TerracottaSurfaceDark,
+    onSurface = TerracottaOnSurfaceDark,
+    surfaceVariant = TerracottaSurfaceVariantDark,
+    onSurfaceVariant = TerracottaOnSurfaceVariantDark,
+    surfaceTint = TerracottaSurfaceTintDark,
+    inverseSurface = TerracottaInverseSurfaceDark,
+    inverseOnSurface = TerracottaInverseOnSurfaceDark,
+    outline = TerracottaOutlineDark,
+    outlineVariant = TerracottaOutlineVariantDark,
+    scrim = TerracottaScrimDark,
+    surfaceDim = TerracottaSurfaceDimDark,
+    surfaceBright = TerracottaSurfaceBrightDark,
+    surfaceContainerLowest = TerracottaSurfaceContainerLowestDark,
+    surfaceContainerLow = TerracottaSurfaceContainerLowDark,
+    surfaceContainer = TerracottaSurfaceContainerDark,
+    surfaceContainerHigh = TerracottaSurfaceContainerHighDark,
+    surfaceContainerHighest = TerracottaSurfaceContainerHighestDark,
+)
+
 private val XFlowShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
@@ -140,13 +245,34 @@ private val XFlowShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+private val TerracottaShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
+internal fun themeColorScheme(appTheme: AppTheme, darkTheme: Boolean): ColorScheme =
+    when (appTheme) {
+        AppTheme.SILICON_TEAL -> if (darkTheme) DarkColorScheme else LightColorScheme
+        AppTheme.TERRACOTTA -> if (darkTheme) TerracottaDarkColorScheme else TerracottaLightColorScheme
+    }
+
+internal fun themeShapes(appTheme: AppTheme): Shapes =
+    when (appTheme) {
+        AppTheme.SILICON_TEAL -> XFlowShapes
+        AppTheme.TERRACOTTA -> TerracottaShapes
+    }
+
 /**
- * @param dynamicColor 默认关掉：品牌青绿是这个 App 的辨识度，跟着系统取色会被
+ * @param dynamicColor 默认关掉：品牌主题是这个 App 的辨识度，跟着系统取色会被
  *   壁纸的紫/粉盖掉。想临时看动态色可以传 true。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun XFlowTheme(
+    appTheme: AppTheme = AppTheme.SILICON_TEAL,
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
@@ -157,9 +283,9 @@ fun XFlowTheme(
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
 
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+        else -> themeColorScheme(appTheme, darkTheme)
     }
+    val shapes = themeShapes(appTheme)
 
     // 动效档位与系统动画缩放一起下发：组件只认 XFlowMotion.specs，不再自己造 spec。
     val motionSpecs = remember { XFlowMotionSpecs(XFlowMotionScheme) }
@@ -168,7 +294,7 @@ fun XFlowTheme(
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         motionScheme = XFlowMotionScheme,
-        shapes = XFlowShapes,
+        shapes = shapes,
         typography = Typography,
     ) {
         CompositionLocalProvider(
