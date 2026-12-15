@@ -175,6 +175,15 @@ class PageFetcherTest {
             assertTrue(e.message!!.contains("内网"))
         }
         assertEquals(0, server.requestCount)
+        // 缩写 IPv4 也不能绕过（inet_aton: 127.1 = 127.0.0.1，10.1 = 10.0.0.1）
+        for (url in listOf("http://127.1:8080/a", "http://10.1:8080/a", "http://192.168.1:8080/a")) {
+            try {
+                guarded.fetch(url)
+                fail("缩写内网地址应该被拒绝：$url")
+            } catch (e: PageFetcher.UnsupportedPageException) {
+                assertTrue(e.message!!.contains("内网"))
+            }
+        }
     }
 
     @Test

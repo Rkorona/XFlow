@@ -14,6 +14,7 @@ import io.xflow.data.Item
 import io.xflow.data.deriveFolders
 import io.xflow.data.ensureFolderChain
 import io.xflow.data.meta.MetadataWorker
+import io.xflow.data.sync.SyncWorker
 import io.xflow.ui.ShareTargetScreen
 import io.xflow.ui.theme.AppTheme
 import io.xflow.ui.theme.XFlowTheme
@@ -35,8 +36,17 @@ class ShareTargetActivity : ComponentActivity() {
     /** 自动倒计时和「收藏」按钮可能同时触发，只允许结束一次。 */
     private var finishing = false
 
+    /** 本次分享是否新建了条目（转屏后仍要从数据库取回同一条，但语义仍是新收藏）。 */
+    private var createdNew = false
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_CREATED_NEW, createdNew)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        createdNew = savedInstanceState?.getBoolean(KEY_CREATED_NEW) == true
         // 面板里有内联的新建标签输入框，而 windowIsTranslucent 的窗口不会替 adjustResize 让位，
         // 显式声明 ADJUST_PAN：键盘弹出时整窗上移，输入框不会被盖住。
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
@@ -74,7 +84,10 @@ class ShareTargetActivity : ComponentActivity() {
             val target = if (existingLive) existing!! else item
             if (!existingLive) {
                 container.store.upsert(item, dirty = true)
+                createdNew = true
             }
+            // 转屏重建后条目已在库里，但它仍然是本次分享新建的：UI 与取消/收尾语义不能变。
+            val treatAsExisting = existingLive && !createdNew
 
             // 与收藏夹页同一套口径：注册表 ∪ 条目里出现的路径（扩展不写 collections.json）
             val (tagCounts, referencedPaths) = container.store.facets()
@@ -92,19 +105,28 @@ class ShareTargetActivity : ComponentActivity() {
                     ShareTargetScreen(
                         title = target.title ?: parsedTitle ?: "未命名收藏",
                         host = item.host,
-                        existing = existingLive,
+                        existing = treatAsExisting,
                         folders = folders,
                         tags = tags,
                         initialTags = target.tags,
                         initialCollections = target.collections,
                         onFinish = { pickedTags, pickedFolders ->
-                            finishWith(target, pickedTags, pickedFolders, existingLive)
+                            finishWith(target, pickedTags, pickedFolders, treatAsExisting)
                         },
                         // 取消 = 不改归类直接结束；条目本身在第一步已经落库（ADR 0002 的设计）。
+                        // 但新条目的元数据抓取/同步不能因此跳过。
                         onCancel = {
                             if (!finishing) {
                                 finishing = true
-                                finish()
+                                if (treatAsExisting) {
+                                    finish()
+                                } else {
+                                    lifecycleScope.launch {
+                                        container.store.enqueueMeta(listOf(target.id))
+                                        MetadataWorker.enqueue(applicationContext)
+                                        finish()
+                                    }
+                                }
                             }
                         },
                     )
@@ -144,6 +166,9 @@ class ShareTargetActivity : ComponentActivity() {
                 // 抓标题/封面；抓完 MetadataWorker 会自己同步，标签/收藏夹一起进同一个 commit。
                 container.store.enqueueMeta(listOf(base.id))
                 MetadataWorker.enqueue(this@ShareTargetActivity)
+            } else if (!unchanged) {
+                // 已有条目只改归类没有元数据 worker 收尾，显式安排一轮同步。
+                SyncWorker.enqueueOneShot(applicationContext)
             }
             toast(if (existingLive) "已更新归类" else "已收藏")
             finish()
@@ -155,6 +180,7 @@ class ShareTargetActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val KEY_CREATED_NEW = "share_created_new"
         private val URL_PATTERN = Regex("""https?://[^\s<>"'）】」]+""", RegexOption.IGNORE_CASE)
 
         /**

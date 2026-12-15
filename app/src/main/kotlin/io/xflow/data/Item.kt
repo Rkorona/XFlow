@@ -52,6 +52,8 @@ data class Item(
     val linkHealth: Int = LinkHealth.UNKNOWN.code,
     val linkCheckedAt: String? = null,
     val linkCode: Int? = null,
+    /** 仅本地状态：每次落库自增，用于同步写回时检测“推送期间又被编辑”。 */
+    val rev: Long = 0,
 ) {
     // 以下三个是「派生值」，但必须构造时算一次而不是用 getter：
     // host 在列表行的每一帧里会被读 4~5 次（overline / 封面渐变 / favicon / initials），
@@ -75,7 +77,7 @@ data class Item(
      *   于是那些 Item 的 [rawJson] 是空串；写库/推送时把库里的原始 JSON 传进来，
      *   未知字段才能原样写回（ADR 0002 / D2 的硬性规则）。
      */
-    fun toJson(baseRaw: String? = null): String {
+    fun toJson(baseRaw: String? = null, keepDeletedContent: Boolean = false): String {
         val raw = rawJson.ifBlank { baseRaw.orEmpty() }
         val o = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
         o.put("schema", SCHEMA)
@@ -98,8 +100,9 @@ data class Item(
         o.put("source", safeSource(source))
         o.put("device", device)
         if (state.isEmpty) o.remove("state") else o.put("state", state.toJson())
-        // 墓碑只保留“这是哪条、什么时候删的”，不把书签内容留在仓库里冒充活条目
-        return if (deleted) minimalTombstone(o).toString(2) else o.toString(2)
+        // 墓碑只保留“这是哪条、什么时候删的”，不把书签内容留在仓库里冒充活条目。
+        // 本机存储 / 完整 JSON 备份仍要保留正文（用户可能在回收站恢复它）。
+        return if (deleted && !keepDeletedContent) minimalTombstone(o).toString(2) else o.toString(2)
     }
 
     fun withEdits(

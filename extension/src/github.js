@@ -84,6 +84,13 @@ function decodeBase64Utf8(b64) {
   return new TextDecoder().decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
 }
 
+function encodeBase64Utf8(text) {
+  const bytes = new TextEncoder().encode(String(text));
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class GitHub {
@@ -143,11 +150,30 @@ export class GitHub {
     };
   }
 
+  /**
+   * 读远端内容时实际可用的分支：配置的分支还没建时，仓库历史可能在默认分支上，
+   * 读条目必须去默认分支读，否则会把“还没建分支”误判成“条目不存在”，
+   * 推送时用未合并的新条目覆盖默认分支上已有的标签/状态。
+   */
+  async resolveExistingBranch() {
+    if (await this.headSha(this.branch)) return this.branch;
+    try {
+      const repo = await this.request(this.repoUrl);
+      const defaultBranch = repo?.default_branch || 'main';
+      if (defaultBranch !== this.branch && (await this.headSha(defaultBranch))) {
+        return defaultBranch;
+      }
+    } catch {
+      // 读仓库信息失败就回落到配置分支（后续推送会给出真实错误）
+    }
+    return this.branch;
+  }
+
   /** 读一条已存在的条目；不存在返回 null（**不要**把它当成错误）。 */
-  async readItem(path) {
+  async readItem(path, ref = this.branch) {
     try {
       const json = await this.request(
-        `${this.repoUrl}/contents/${path}?ref=${encodeURIComponent(this.branch)}`,
+        `${this.repoUrl}/contents/${path}?ref=${encodeURIComponent(ref)}`,
       );
       return JSON.parse(decodeBase64Utf8(json.content));
     } catch (e) {
@@ -159,28 +185,38 @@ export class GitHub {
   /**
    * `entries: [{ path, item }]`。所有文件合并进**一个** commit ——
    * 这是 ADR D7 的红线：逐条提交会在 17 分钟内打满 500 次/小时的内容创建限额。
+   *
+   * `refresh` 在冲突（409/422 非快进）时被调用：上层要重新读远端并合并，
+   * 返回最新的一批待推条目；没传的话就沿用旧内容重试。
    */
-  async pushItems(entries, message) {
+  async pushItems(entries, message, { refresh } = {}) {
     if (!entries.length) return { commit: null, count: 0 };
-    const files = entries.map(({ path, item }) => ({
-      path,
-      content: JSON.stringify(item, null, 2),
-    }));
+    let current = entries;
 
     let attempt = 0;
     for (;;) {
       try {
-        const head = await this.headSha();
-        const baseTree = head ? await this.treeOf(head) : null;
+        if (!current.length) return { commit: null, count: 0 };
+        const files = current.map(({ path, item }) => ({
+          path,
+          content: JSON.stringify(item, null, 2),
+        }));
+        const head = await this.ensureHead();
+        const baseTree = await this.treeOf(head);
         const tree = await this.createTree(baseTree, files);
-        const commit = await this.createCommit(message, tree, head ? [head] : []);
-        if (head) await this.updateRef(commit);
-        else await this.createRef(commit);
+        const commit = await this.createCommit(message, tree, [head]);
+        await this.updateRef(commit);
         return { commit, count: files.length };
       } catch (e) {
         // 两种可重试：另一台设备在这期间推过（409/422 非快进），或者瞬时错误（限流/5xx/断网）
-        const retryable = e?.isConflict || e?.isTransient;
+        const conflict = Boolean(e?.isConflict);
+        const retryable = conflict || e?.isTransient;
         if (!retryable || ++attempt >= MAX_ATTEMPTS) throw e;
+        // 冲突：远端变了，必须基于最新远端重新合并，不能用旧快照覆盖别人的改动。
+        if (conflict && typeof refresh === 'function') {
+          current = await refresh();
+          if (!current.length) return { commit: null, count: 0 };
+        }
         await sleep(300 * 2 ** attempt);
       }
     }
@@ -189,15 +225,54 @@ export class GitHub {
   // ---------------------------------------------------------------- 内部
 
   /** 空仓库没有 ref，GitHub 返回 409 —— 那是"还没有任何 commit"，不是错误。 */
-  async headSha() {
+  async headSha(branch = this.branch) {
     try {
-      const json = await this.request(`${this.repoUrl}/git/ref/heads/${this.branch}`);
+      const json = await this.request(`${this.repoUrl}/git/ref/heads/${branch}`);
       return json.object.sha;
     } catch (e) {
       if (e instanceof GitHubError && e.status === 409) return null;
       if (e instanceof GitHubError && e.status === 404) return null;
       throw e;
     }
+  }
+
+  /**
+   * 拿到可用的 head：正常分支直接用；分支不存在但仓库有历史时从默认分支接出来；
+   * 空仓库必须先用 Contents API 建首个 commit（Git Data API 对空仓库一律 409）。
+   */
+  async ensureHead() {
+    const head = await this.headSha();
+    if (head) return head;
+
+    const repo = await this.request(this.repoUrl);
+    const defaultBranch = repo?.default_branch || 'main';
+    if (defaultBranch !== this.branch) {
+      const defaultSha = await this.headSha(defaultBranch);
+      if (defaultSha) {
+        await this.createRef(defaultSha, this.branch);
+        return defaultSha;
+      }
+    }
+
+    const commit = await this.createInitialCommit(
+      defaultBranch,
+      'README.md',
+      '# XFlow data\n\nThis repository is managed by XFlow.\n',
+    );
+    if (defaultBranch !== this.branch) await this.createRef(commit, this.branch);
+    return commit;
+  }
+
+  async createInitialCommit(branch, path, content) {
+    const json = await this.request(`${this.repoUrl}/contents/${path}`, {
+      method: 'PUT',
+      body: {
+        message: 'xflow: initialize data repository',
+        content: encodeBase64Utf8(content),
+        branch,
+      },
+    });
+    return json.commit.sha;
   }
 
   async treeOf(commitSha) {
@@ -235,10 +310,10 @@ export class GitHub {
     });
   }
 
-  async createRef(commitSha) {
+  async createRef(commitSha, branch = this.branch) {
     await this.request(`${this.repoUrl}/git/refs`, {
       method: 'POST',
-      body: { ref: `refs/heads/${this.branch}`, sha: commitSha },
+      body: { ref: `refs/heads/${branch}`, sha: commitSha },
     });
   }
 }

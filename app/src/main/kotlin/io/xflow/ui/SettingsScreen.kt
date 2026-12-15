@@ -64,8 +64,8 @@ import java.time.format.DateTimeFormatter
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SyncStatusBadge(isSyncing: () -> Boolean) {
-    if (!isSyncing()) return
+private fun SyncStatusBadge(isSyncing: Boolean) {
+    if (!isSyncing) return
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = CircleShape,
@@ -109,7 +109,7 @@ internal fun SettingsScreen(
     onOpenDataMaintenance: () -> Unit,
 ) {
     val settings = vm.settings
-    val isSyncing: () -> Boolean = remember(vm) { { vm.syncing.value } }
+    val syncing by vm.syncing.collectAsStateWithLifecycle()
     val pending by vm.pendingChanges.collectAsStateWithLifecycle()
     val lastSync by vm.lastSync.collectAsStateWithLifecycle()
     val appTheme by vm.appTheme.collectAsStateWithLifecycle()
@@ -199,7 +199,7 @@ internal fun SettingsScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                SyncStatusBadge(isSyncing)
+                SyncStatusBadge(syncing)
             }
 
             Column(
@@ -214,7 +214,7 @@ internal fun SettingsScreen(
                     configured = configured,
                     statusLine = statusLine,
                     lastError = latestSync?.takeIf { !it.ok }?.message,
-                    isSyncing = isSyncing,
+                    isSyncing = syncing,
                     onSyncNow = { vm.syncNow() },
                     onOpenConfig = onOpenSyncConfig,
                 )
@@ -353,7 +353,7 @@ internal fun SettingsSyncScreen(
     onBack: () -> Unit,
 ) {
     val settings = vm.settings
-    val isSyncing: () -> Boolean = remember(vm) { { vm.syncing.value } }
+    val syncing by vm.syncing.collectAsStateWithLifecycle()
     val isTokenSaved: () -> Boolean = remember(settings) { { settings.hasToken } }
     val pending by vm.pendingChanges.collectAsStateWithLifecycle()
     val lastSync by vm.lastSync.collectAsStateWithLifecycle()
@@ -366,7 +366,7 @@ internal fun SettingsSyncScreen(
         else -> "分支 ${settings.branch.ifBlank { "main" }} · 已就绪"
     }
 
-    val draft = remember {
+    val draft = rememberSaveable(saver = SettingsDraft.Saver) {
         SettingsDraft(
             owner = settings.owner,
             repo = settings.repo,
@@ -386,14 +386,14 @@ internal fun SettingsSyncScreen(
         title = "GitHub 仓库与同步",
         subtitle = "连接信息与令牌，首次配置或更换仓库时修改",
         onBack = onBack,
-        trailing = { SyncStatusBadge(isSyncing) },
+        trailing = { SyncStatusBadge(syncing) },
     ) {
         SyncStatusCard(
             draft = draft,
             statusLine = statusLine,
             lastError = latestSync?.takeIf { !it.ok }?.message,
             isTokenSaved = isTokenSaved,
-            isSyncing = isSyncing,
+            isSyncing = syncing,
             onSaveAndSync = {
                 vm.saveSettings(
                     owner = draft.owner.value.trim(),

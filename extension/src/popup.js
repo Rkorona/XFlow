@@ -89,17 +89,24 @@ async function main() {
     button.disabled = true;
     $('status').textContent = '保存中…';
 
-    const result = await send({
-      type: 'save',
-      payload: {
-        url: tab.url,
-        title: meta.title || tab.title || null,
-        meta,
-        tags: splitList($('tags').value),
-        collections: splitList($('collections').value),
-        source: sourceFor(),
-      },
-    });
+    let result;
+    try {
+      result = await send({
+        type: 'save',
+        payload: {
+          url: tab.url,
+          title: meta.title || tab.title || null,
+          meta,
+          tags: splitList($('tags').value),
+          collections: splitList($('collections').value),
+          source: sourceFor(),
+        },
+      });
+    } catch (error) {
+      $('status').textContent = `失败：${error?.message ?? error}`;
+      button.disabled = false;
+      return;
+    }
 
     if (!result?.ok) {
       $('status').textContent = `失败：${result?.error ?? '未知错误'}`;

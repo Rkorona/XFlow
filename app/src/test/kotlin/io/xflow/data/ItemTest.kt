@@ -37,6 +37,17 @@ class ItemTest {
     }
 
     @Test
+    fun `local storage and backup keep tombstone content when asked`() {
+        val deleted = sample().copy(deleted = true, title = "保留标题", tags = listOf("t"))
+        val full = JSONObject(deleted.toJson(keepDeletedContent = true))
+        assertTrue(full.getBoolean("deleted"))
+        assertEquals("保留标题", full.getString("title"))
+        assertEquals(1, full.getJSONArray("tags").length())
+        // 默认（仓库同步）仍然是墓碑
+        assertFalse(JSONObject(deleted.toJson()).has("title"))
+    }
+
+    @Test
     fun `tombstone is much smaller than a live item`() {
         val live = sample().toJson()
         val tombstone = sample().withEdits(deleted = true).toJson()

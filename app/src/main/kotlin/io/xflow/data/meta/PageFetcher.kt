@@ -24,6 +24,23 @@ class PageFetcher(
     private val blockPrivateHosts: Boolean = true,
 ) {
 
+    /**
+     * 拦截器把内网护栏加到每一条实际发出的请求上，包括重定向后的目标；
+     * 只在入口检查一次的话，公网地址 302 到 127.0.0.1 就绕过去了。
+     */
+    private val client: OkHttpClient by lazy {
+        if (!blockPrivateHosts) {
+            http
+        } else {
+            // network interceptor 会为每个实际发出的请求（包括重定向目标）都跑一次；
+            // application interceptor 只在原始请求上跑，会被 302 绕过。
+            http.newBuilder().addNetworkInterceptor { chain ->
+                requirePublicHost(chain.request().url.host)
+                chain.proceed(chain.request())
+            }.build()
+        }
+    }
+
     class UnsupportedPageException(message: String) : Exception(message)
 
     data class Fetched(
@@ -44,7 +61,7 @@ class PageFetcher(
             .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             .build()
 
-        http.newCall(request).execute().use { response ->
+        client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw UnsupportedPageException("HTTP ${response.code}")
             }
@@ -120,14 +137,29 @@ class PageFetcher(
      */
     private fun requirePublicHost(host: String) {
         val h = host.lowercase().removeSurrounding("[", "]")
-        val blocked = h == "localhost" ||
-            h.endsWith(".local") ||
-            h == "::1" ||
-            h.startsWith("127.") ||
-            h.startsWith("10.") ||
-            h.startsWith("192.168.") ||
-            h.startsWith("169.254.") ||
-            (h.startsWith("172.") && h.split('.').getOrNull(1)?.toIntOrNull() in 16..31)
+        // inet_aton 支持缩写形式（127.1 / 10.1 / 192.168.1），只看分段数 == 4 会放过它们。
+        val parts = h.split('.')
+        val numeric = parts.takeIf {
+            it.isNotEmpty() && it.size <= 4 &&
+                it.all { p -> p.isNotEmpty() && p.all(Char::isDigit) && p.toIntOrNull() in 0..255 }
+        }?.map { it.toInt() }
+        val second = numeric?.getOrNull(1) ?: 0
+        val ipv4Blocked = numeric != null && when (numeric[0]) {
+            0, 10, 127 -> true
+            100 -> second in 64..127       // CGNAT 100.64.0.0/10
+            169 -> second == 254
+            172 -> second in 16..31
+            192 -> second == 168
+            198 -> second in 18..19       // 基准测试网段 198.18.0.0/15
+            else -> false
+        }
+        val isIpv6 = ':' in h
+        val ipv6Blocked = isIpv6 && (
+            h == "::1" || h == "::" || h.startsWith("fc") || h.startsWith("fd") ||
+                h.startsWith("fe80:") || h.startsWith("::ffff:127.") ||
+                h.startsWith("::ffff:10.") || h.startsWith("::ffff:192.168.")
+            )
+        val blocked = h == "localhost" || h.endsWith(".local") || ipv4Blocked || ipv6Blocked
         if (blocked) throw UnsupportedPageException("不抓内网地址：$host")
     }
 

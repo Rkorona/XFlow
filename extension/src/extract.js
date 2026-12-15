@@ -78,6 +78,17 @@ function pick(metas, keys) {
   return null;
 }
 
+function pickImageSrc(links, base) {
+  for (const link of links ?? []) {
+    const rel = String(link.rel || '').toLowerCase().trim();
+    if (rel === 'image_src') {
+      const resolved = resolveUrl(base, link.href);
+      if (resolved) return resolved;
+    }
+  }
+  return null;
+}
+
 function pickIcon(links, base) {
   let apple = null;
   let plain = null;
@@ -104,10 +115,25 @@ export function extractMeta(raw, pageUrl) {
   const metas = raw?.metas ?? {};
   const base = raw?.baseURI || pageUrl;
 
+  // 优先级与 Android 的 PageParser 对齐：
+  // OpenGraph > Twitter Card > <link rel="image_src"> > itemprop/thumbnail。
+  const metaImage = pick(metas, [
+    'og:image', 'og:image:url', 'og:image:secure_url', 'twitter:image', 'twitter:image:src',
+  ]);
+  let image;
+  if (metaImage) {
+    image = resolveUrl(base, metaImage);
+  } else {
+    image = pickImageSrc(raw?.links, base);
+    if (!image) {
+      image = resolveUrl(base, pick(metas, ['image', 'thumbnail', 'thumbnailurl']));
+    }
+  }
+
   return {
     title: pick(metas, ['og:title', 'twitter:title']) ?? clean(raw?.title),
     description: pick(metas, ['og:description', 'twitter:description', 'description']),
-    image: resolveUrl(base, pick(metas, ['og:image', 'og:image:url', 'og:image:secure_url', 'twitter:image', 'twitter:image:src'])),
+    image,
     icon: pickIcon(raw?.links, base),
     siteName: pick(metas, ['og:site_name']),
     selection: clean(raw?.selection),

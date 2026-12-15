@@ -67,6 +67,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +90,11 @@ import kotlinx.coroutines.delay
  * M3E 书签详情页：
  * 沉浸式 Hero 封面 + 悬浮控制按钮 + 连接式快捷状态条 + 个人笔记/高亮 + 变形标签编辑器 + 底部悬浮保存坞。
  */
+private val DetailStringSetSaver = listSaver<Set<String>, String>(
+    save = { it.toList() },
+    restore = { it.toSet() },
+)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
@@ -96,17 +103,21 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
     val allFolders by vm.folders.collectAsStateWithLifecycle()
 
     var item by remember { mutableStateOf<Item?>(null) }
-    val title = remember { mutableStateOf("") }
-    val excerpt = remember { mutableStateOf("") }
-    val noteDraft = remember { mutableStateOf("") }
-    var tagSelection by remember { mutableStateOf(emptySet<String>()) }
-    var collectionSelection by remember { mutableStateOf(emptySet<String>()) }
-    var editUrlSheet by remember { mutableStateOf(false) }
-    var editInfoSheet by remember { mutableStateOf(false) }
+    val title = rememberSaveable { mutableStateOf("") }
+    val excerpt = rememberSaveable { mutableStateOf("") }
+    val noteDraft = rememberSaveable { mutableStateOf("") }
+    var tagSelection by rememberSaveable(stateSaver = DetailStringSetSaver) { mutableStateOf(emptySet<String>()) }
+    var collectionSelection by rememberSaveable(stateSaver = DetailStringSetSaver) {
+        mutableStateOf(emptySet<String>())
+    }
+    var editUrlSheet by rememberSaveable { mutableStateOf(false) }
+    var editInfoSheet by rememberSaveable { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var confirmRestore by remember { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var confirmRestore by rememberSaveable { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
+    // 转屏/重建后草稿要从 saveable 恢复，不能再被 LaunchedEffect 读库覆盖。
+    var draftItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var metaProgress by remember { mutableStateOf<MetaProgress?>(null) }
     var metaWatch by remember { mutableStateOf(0) }
     var contentRevealed by remember { mutableStateOf(false) }
@@ -121,11 +132,14 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
     LaunchedEffect(id) {
         val found = vm.load(id)
         item = found
-        title.value = found?.title.orEmpty()
-        excerpt.value = found?.excerpt.orEmpty()
-        noteDraft.value = found?.state?.noteText.orEmpty()
-        tagSelection = found?.tags?.toSet() ?: emptySet()
-        collectionSelection = found?.collections?.toSet() ?: emptySet()
+        if (draftItemId != id) {
+            title.value = found?.title.orEmpty()
+            excerpt.value = found?.excerpt.orEmpty()
+            noteDraft.value = found?.state?.noteText.orEmpty()
+            tagSelection = found?.tags?.toSet() ?: emptySet()
+            collectionSelection = found?.collections?.toSet() ?: emptySet()
+            draftItemId = id
+        }
         loaded = true
     }
 
@@ -178,6 +192,14 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
             tagSelection.map { it.trim() }.toSet() != storedTags ||
             collectionSelection.map { it.trim() }.toSet() != storedCollections
     }
+
+    /** 把当前未提交的草稿并进条目快照：改链接/删除时也要带上用户刚编辑的内容。 */
+    fun editedSnapshot(base: Item): Item = base.copy(
+        title = title.value.trim().takeIf { it.isNotEmpty() },
+        excerpt = excerpt.value.trim().takeIf { it.isNotEmpty() },
+        tags = tagSelection.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+        collections = collectionSelection.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+    )
 
     /**
      * 离开详情页的唯一出口：有未保存的分类/标题改动就先落库再返回。
@@ -245,11 +267,17 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
                 onEditUrl = { editUrlSheet = true },
                 onRefreshMetadata = {
                     vm.refreshMetadata(current) { updated ->
+                        val prev = item
                         item = updated
-                        title.value = updated.title.orEmpty()
-                        excerpt.value = updated.excerpt.orEmpty()
-                        tagSelection = updated.tags.toSet()
-                        collectionSelection = updated.collections.toSet()
+                        // 抓取期间用户改过的草稿不能被回调覆盖。
+                        if (title.value == prev?.title.orEmpty()) title.value = updated.title.orEmpty()
+                        if (excerpt.value == prev?.excerpt.orEmpty()) excerpt.value = updated.excerpt.orEmpty()
+                        if (tagSelection == prev?.tags?.toSet().orEmpty()) {
+                            tagSelection = updated.tags.toSet()
+                        }
+                        if (collectionSelection == prev?.collections?.toSet().orEmpty()) {
+                            collectionSelection = updated.collections.toSet()
+                        }
                     }
                     metaWatch++
                 },
@@ -349,9 +377,10 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
                                 TextButton(
                                     onClick = {
                                         vm.refreshMetadata(current) { updated ->
+                                            val prev = item
                                             item = updated
-                                            title.value = updated.title.orEmpty()
-                                            excerpt.value = updated.excerpt.orEmpty()
+                                            if (title.value == prev?.title.orEmpty()) title.value = updated.title.orEmpty()
+                                            if (excerpt.value == prev?.excerpt.orEmpty()) excerpt.value = updated.excerpt.orEmpty()
                                         }
                                         metaWatch++
                                     },
@@ -365,9 +394,10 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
                     FilledTonalButton(
                         onClick = {
                             vm.refreshMetadata(current) { updated ->
+                                val prev = item
                                 item = updated
-                                title.value = updated.title.orEmpty()
-                                excerpt.value = updated.excerpt.orEmpty()
+                                if (title.value == prev?.title.orEmpty()) title.value = updated.title.orEmpty()
+                                if (excerpt.value == prev?.excerpt.orEmpty()) excerpt.value = updated.excerpt.orEmpty()
                             }
                             metaWatch++
                         },
@@ -588,7 +618,7 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
             onDismiss = { editUrlSheet = false },
             onConfirm = { url ->
                 editUrlSheet = false
-                vm.updateUrl(current, url)
+                vm.updateUrl(editedSnapshot(current), url)
                 onBack()
             },
         )
@@ -604,7 +634,7 @@ internal fun ItemDetailScreen(vm: AppViewModel, id: String, onBack: () -> Unit) 
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    vm.deleteWithUndo(listOf(current))
+                    vm.deleteWithUndo(listOf(editedSnapshot(current)))
                     onBack()
                 }) { Text("移入回收站", color = colors.error) }
             },

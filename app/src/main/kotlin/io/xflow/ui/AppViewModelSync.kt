@@ -13,35 +13,50 @@ import java.time.temporal.ChronoUnit
 // ------------------------------------------------------------ 同步
 
 fun AppViewModel.syncNow(announce: Boolean = true) {
-    if (_syncing.value) return
     if (!container.settings.isConfigured) {
         if (announce) announce("还没配置仓库或 PAT")
         return
     }
+    // 正在同步时不能直接丢弃这次请求（防抖/退后台常常正好撞上后台同步）：
+    // 记一个“结束后再跑一轮”的标记，否则本地改动会等到下一个 15 分钟周期才推。
+    if (_syncing.value) {
+        syncRerunRequested = true
+        if (announce) syncRerunAnnounce = true
+        return
+    }
+    _syncing.value = true
     viewModelScope.launch {
-        _syncing.value = true
-        if (announce) announce("同步中…")
-        val outcome = container.engine.sync()
-        _syncing.value = false
-        _lastSync.value = container.settings.lastSyncRecord
-        _pendingChanges.value = container.store.pendingChangeCount()
-        if (announce) {
-            announce(when (outcome) {
-                is SyncEngine.Outcome.UpToDate -> "已是最新，无需同步"
-                is SyncEngine.Outcome.Synced ->
-                    "同步完成：拉取 ${outcome.pulled} 条，推送 ${outcome.pushed} 条"
-                is SyncEngine.Outcome.Failure -> "同步失败：${outcome.message}"
-            })
+        try {
+            if (announce) announce("同步中…")
+            val outcome = container.engine.sync()
+            _lastSync.value = container.settings.lastSyncRecord
+            _pendingChanges.value = container.store.pendingChangeCount()
+            if (announce) {
+                announce(when (outcome) {
+                    is SyncEngine.Outcome.UpToDate -> "已是最新，无需同步"
+                    is SyncEngine.Outcome.Synced ->
+                        "同步完成：拉取 ${outcome.pulled} 条，推送 ${outcome.pushed} 条"
+                    is SyncEngine.Outcome.Failure -> "同步失败：${outcome.message}"
+                })
+            }
+            // 远端新建的条目不经过本机的分享/手动添加流程，没机会进抓取队列；
+            // 每次同步后把缺元数据（无标题或无封面）的条目补排进来。
+            val missingMeta = container.store.idsMissingMeta()
+            if (missingMeta.isNotEmpty()) {
+                container.store.enqueueMeta(missingMeta)
+                MetadataWorker.enqueue(container.appContext)
+            }
+            // 什么都没拉下来/推上去时只需刷列表，不用再全表扫一遍标签和收藏夹聚合
+            if (outcome is SyncEngine.Outcome.UpToDate) reloadItems() else reload()
+        } finally {
+            _syncing.value = false
+            if (syncRerunRequested) {
+                val rerunAnnounce = syncRerunAnnounce
+                syncRerunRequested = false
+                syncRerunAnnounce = false
+                syncNow(announce = rerunAnnounce)
+            }
         }
-        // 远端新建的条目不经过本机的分享/手动添加流程，没机会进抓取队列；
-        // 每次同步后把缺元数据（无标题或无封面）的条目补排进来。
-        val missingMeta = container.store.idsMissingMeta()
-        if (missingMeta.isNotEmpty()) {
-            container.store.enqueueMeta(missingMeta)
-            MetadataWorker.enqueue(container.appContext)
-        }
-        // 什么都没拉下来/推上去时只需刷列表，不用再全表扫一遍标签和收藏夹聚合
-        if (outcome is SyncEngine.Outcome.UpToDate) reloadItems() else reload()
     }
 }
 

@@ -59,8 +59,11 @@ fun AppViewModel.importHtml(raw: String) {
                 skipped++
                 continue
             }
-            val ts = (p.createdAt ?: Instant.now().truncatedTo(ChronoUnit.SECONDS)).toString()
-            val stamped = item.copy(createdAt = ts, updatedAt = ts)
+            val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+            val created = (p.createdAt ?: now).toString()
+            // updated_at 用导入当下时间：否则 ADD_DATE 更早于远端墓碑/其它设备的编辑，
+            // 推送前的 pull 会按 LWW 把刚导入的条目判输（甚至复活不了已删条目）。
+            val stamped = item.copy(createdAt = created, updatedAt = now.toString())
             p.folderPath?.let(folderPaths::add)
             toWrite += stamped
             if (stamped.title.isNullOrBlank()) metaIds += stamped.id

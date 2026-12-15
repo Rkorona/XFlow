@@ -73,6 +73,12 @@ data class ItemState(
     val read: StateEntry? = null,
     val note: StateEntry? = null,
     val highlights: List<ItemHighlight> = emptyList(),
+    /**
+     * `state` 里不认识的子键（AGENTS 红线 D2：未知字段必须原样写回）。
+     *
+     * 序列化成 JSON 对象字符串保存，避免 JSONObject 的可变引用破坏 data class 相等性。
+     */
+    val unknownJson: String? = null,
 ) {
     val isFavorite: Boolean get() = favorite?.value == "1"
     val isRead: Boolean get() = read?.value == "1"
@@ -80,7 +86,7 @@ data class ItemState(
     val readAt: String? get() = read?.at?.takeIf { isRead }
 
     val isEmpty: Boolean
-        get() = favorite == null && read == null && note == null && highlights.isEmpty()
+        get() = favorite == null && read == null && note == null && highlights.isEmpty() && unknownJson == null
 
     fun withFavorite(value: Boolean, at: String, device: String): ItemState =
         copy(favorite = StateEntry(if (value) "1" else "0", at, device))
@@ -109,6 +115,7 @@ data class ItemState(
         read = newer(read, other.read),
         note = newer(note, other.note),
         highlights = mergeHighlights(highlights, other.highlights),
+        unknownJson = mergeUnknown(unknownJson, other.unknownJson),
     )
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -118,9 +125,18 @@ data class ItemState(
         if (highlights.isNotEmpty()) {
             put("highlights", JSONArray().apply { highlights.forEach { put(it.toJson()) } })
         }
+        // 未知子键原样写回（已知键永远以本类为准，不会被覆盖）。
+        if (unknownJson != null) {
+            val extra = runCatching { JSONObject(unknownJson) }.getOrNull()
+            extra?.keys()?.forEach { key ->
+                if (key !in KNOWN_KEYS && !has(key)) put(key, extra.get(key))
+            }
+        }
     }
 
     companion object {
+        private val KNOWN_KEYS = setOf("favorite", "read", "note", "highlights")
+
         fun fromJson(o: JSONObject?): ItemState {
             if (o == null) return ItemState()
             val highlights = o.optJSONArray("highlights")?.let { arr ->
@@ -128,12 +144,54 @@ data class ItemState(
                     ItemHighlight.fromJson(arr.optJSONObject(it))
                 }
             }.orEmpty()
+            val unknown = JSONObject()
+            o.keys().forEach { key ->
+                if (key !in KNOWN_KEYS) unknown.put(key, o.get(key))
+            }
             return ItemState(
                 favorite = StateEntry.fromJson(o.optJSONObject("favorite")),
                 read = StateEntry.fromJson(o.optJSONObject("read")),
                 note = StateEntry.fromJson(o.optJSONObject("note")),
                 highlights = mergeHighlights(emptyList(), highlights),
+                unknownJson = if (unknown.length() > 0) canonicalJson(unknown) else null,
             )
+        }
+
+        /** 键排序的规范 JSON：同样的未知子键不管键顺序都能落成同一个字符串。 */
+        private fun canonicalJson(value: Any?): String = when (value) {
+            null, JSONObject.NULL -> "null"
+            is JSONObject -> value.keys().asSequence().sorted()
+                .joinToString(",", "{", "}") { key ->
+                    JSONObject.quote(key) + ":" + canonicalJson(value.get(key))
+                }
+            is JSONArray -> (0 until value.length()).joinToString(",", "[", "]") {
+                canonicalJson(value.get(it))
+            }
+            is String -> JSONObject.quote(value)
+            is Number, is Boolean -> value.toString()
+            else -> JSONObject.quote(value.toString())
+        }
+
+        /**
+         * 未知子键不参与 LWW，也不能丢；同键冲突时按值的序列化字典序确定性取大者，
+         * 保证两端合并结果一致（与扩展端 carryUnknownState 相同规则）。
+         */
+        private fun mergeUnknown(left: String?, right: String?): String? {
+            if (left == null && right == null) return null
+            val out = JSONObject()
+            for (src in listOf(left, right)) {
+                val o = runCatching { JSONObject(src.orEmpty()) }.getOrNull() ?: continue
+                o.keys().forEach { key ->
+                    val incoming = o.get(key)
+                    if (!out.has(key)) {
+                        out.put(key, incoming)
+                    } else {
+                        val current = out.get(key)
+                        if (canonicalJson(incoming) > canonicalJson(current)) out.put(key, incoming)
+                    }
+                }
+            }
+            return if (out.length() > 0) canonicalJson(out) else null
         }
 
         private fun newer(a: StateEntry?, b: StateEntry?): StateEntry? = when {

@@ -69,12 +69,14 @@ fun AppViewModel.checkLinks(
                 delay(120)
             }
             reload()
+            reloadLinkItems()
             announce(
                 "链接巡检完成：$checked 条，$broken 条失效" +
                     if (blocked > 0) "，$blocked 条被拦截" else "",
             )
         } catch (_: CancellationException) {
             reload()
+            reloadLinkItems()
             announce("已停止链接巡检")
         } finally {
             _linkChecking.value = false
@@ -104,6 +106,7 @@ fun AppViewModel.recheckLink(item: Item) {
                 checkedAt = Item.nowIso(),
             )
             reload()
+            reloadLinkItems()
             val label = when (result.health) {
                 LinkHealth.OK -> "链接正常 (${result.httpCode ?: 200})"
                 LinkHealth.BROKEN -> "确认失效 (${result.httpCode ?: "无法解析"})"
@@ -127,6 +130,7 @@ fun AppViewModel.markLinkHealthy(item: Item) {
             checkedAt = Item.nowIso(),
         )
         reload()
+        reloadLinkItems()
         announce("已标记为正常")
     }
 }

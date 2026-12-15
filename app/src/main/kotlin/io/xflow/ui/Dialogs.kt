@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -356,8 +357,10 @@ internal fun ItemTextEditorSheet(
     onDismiss: () -> Unit,
     onConfirm: (String, String) -> Unit,
 ) {
-    var title by remember(initialTitle, initialExcerpt) { mutableStateOf(initialTitle) }
-    var excerpt by remember(initialTitle, initialExcerpt) { mutableStateOf(initialExcerpt) }
+    // 不用 initialTitle/initialExcerpt 当 remember key：元数据回调更新页面草稿时
+    // 会把正在输入的弹层内容重置。弹层关闭就离开组合，下次打开自然取新值。
+    var title by rememberSaveable { mutableStateOf(initialTitle) }
+    var excerpt by rememberSaveable { mutableStateOf(initialExcerpt) }
 
     XFlowModalSheet(
         title = "编辑网页信息",

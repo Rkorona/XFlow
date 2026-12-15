@@ -147,11 +147,11 @@ internal fun SyncOverviewCard(
     configured: Boolean,
     statusLine: String,
     lastError: String?,
-    isSyncing: () -> Boolean,
+    isSyncing: Boolean,
     onSyncNow: () -> Unit,
     onOpenConfig: () -> Unit,
 ) {
-    val syncing = isSyncing()
+    val syncing = isSyncing
     val colors = MaterialTheme.colorScheme
     // 已配置时整卡压在 primaryContainer 上，前景色全走 onPrimaryContainer 系。
     val containerColor = if (configured) colors.primaryContainer else colors.surfaceContainerHigh
@@ -247,7 +247,7 @@ internal fun SyncStatusCard(
     statusLine: String,
     lastError: String?,
     isTokenSaved: () -> Boolean,
-    isSyncing: () -> Boolean,
+    isSyncing: Boolean,
     onSaveAndSync: () -> Unit,
     onTestConnection: () -> Unit,
     onSyncNow: () -> Unit,
@@ -256,7 +256,7 @@ internal fun SyncStatusCard(
     val owner = draft.owner.value
     val repo = draft.repo.value
     val hasToken = isTokenSaved() || draft.token.value.isNotBlank()
-    val syncing = isSyncing()
+    val syncing = isSyncing
     val configured = owner.isNotBlank() && repo.isNotBlank() && hasToken
     Surface(
         shape = MaterialTheme.shapes.extraLarge,

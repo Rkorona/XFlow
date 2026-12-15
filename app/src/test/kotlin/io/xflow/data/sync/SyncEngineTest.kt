@@ -191,6 +191,7 @@ class SyncEngineTest {
 
         // 模拟上一次同步留下的 etag：下一次条件请求应命中 304。
         store.kv["sync.etag"] = git.etag
+        git.refReads = 0
         val treeReadsBefore = git.treeReads
         val commitsBefore = git.commits.size
 
@@ -199,7 +200,55 @@ class SyncEngineTest {
         assertEquals(SyncEngine.Outcome.UpToDate, outcome)
         assertEquals("304 时不能读 tree", treeReadsBefore, git.treeReads)
         assertEquals("无改动不能产生 commit", commitsBefore, git.commits.size)
+        assertEquals("304 时只发一次条件 ref 请求，不能先做一次无条件 GET", 1, git.refReads)
         assertTrue(settings.lastSyncRecord!!.ok)
+    }
+
+    @Test
+    fun `concurrent edit during push stays dirty for the next round`() = runBlocking {
+        val id = "abababababab"
+        store.items[id] = item(id, "Original", dirty = true)
+        git.duringUpdateRef = {
+            val current = store.items[id]!!
+            store.items[id] = current.copy(title = "Edited during push", dirty = true, rev = current.rev + 1)
+        }
+
+        engine.sync()
+
+        assertEquals("推送期间的编辑不能被 markClean 覆盖", "Edited during push", store.items[id]!!.title)
+        assertTrue("推送快照之后的新改动必须保留 dirty", store.items[id]!!.dirty)
+    }
+
+    @Test
+    fun `remote tombstone keeps local content for recycle bin restore`() = runBlocking {
+        val id = "cdcdcdcdcdcd"
+        val local = item(id, "Local full title", updatedAt = "2026-01-01T00:00:00Z", dirty = false)
+            .copy(tags = listOf("tag"), collections = listOf("folder"), excerpt = "desc")
+        store.items[id] = local
+        val tombstone = local.copy(deleted = true, updatedAt = "2026-01-02T00:00:00Z", device = "android-z")
+        git.seed(mapOf(Canonicalizer.repoPathFor(id) to tombstone.toJson()))
+
+        engine.sync()
+
+        val after = store.items[id]!!
+        assertTrue("远端墓碑的删除语义仍要赢", after.deleted)
+        assertEquals("本机保留标题供恢复", "Local full title", after.title)
+        assertEquals(listOf("tag"), after.tags)
+        assertEquals(listOf("folder"), after.collections)
+        assertFalse("墓碑赢了就不该再产生一次空 commit", after.dirty)
+    }
+
+    @Test
+    fun `unparseable collections json is not confirmed as synced`() = runBlocking {
+        val good = item("efefefefefef", "Good", dirty = false)
+        val goodPath = Canonicalizer.repoPathFor(good.id)
+        git.seed(mapOf(goodPath to good.toJson(), FolderFile.PATH to "{ broken"))
+        store.remote[goodPath] = "stale"
+
+        engine.sync()
+
+        assertNull("坏注册表不能确认 etag", store.kv["sync.etag"])
+        assertNull("坏注册表不能写进 remoteBlobs", store.remote[FolderFile.PATH])
     }
 
     @Test
@@ -362,17 +411,31 @@ class SyncEngineTest {
 
         override suspend fun get(id: String): Item? = items[id]
         override suspend fun upsert(item: Item, dirty: Boolean, blobSha: String?) {
-            items[item.id] = item.copy(dirty = dirty)
+            val rev = (items[item.id]?.rev ?: 0L) + 1L
+            items[item.id] = item.copy(dirty = dirty, rev = rev)
+        }
+
+        override suspend fun upsertIfVersion(
+            item: Item,
+            expectedRev: Long?,
+            dirty: Boolean,
+            blobSha: String?,
+        ): Boolean {
+            val existing = items[item.id]
+            val same = if (expectedRev == null) existing == null else existing?.rev == expectedRev
+            if (!same) return false
+            items[item.id] = item.copy(dirty = dirty, rev = (expectedRev ?: 0L) + 1L)
+            return true
         }
 
         override suspend fun all(): List<Item> = items.values.toList()
         override suspend fun dirty(): List<Item> = items.values.filter { it.dirty }
 
-        override suspend fun markClean(idToSha: Map<String, String>) {
-            for ((id, sha) in idToSha) {
-                val current = items[id] ?: continue
-                items[id] = current.copy(dirty = false)
-                remote[Canonicalizer.repoPathFor(id)] = sha
+        override suspend fun markClean(marks: List<CleanItem>) {
+            for (mark in marks) {
+                val current = items[mark.id] ?: continue
+                if (current.rev == mark.rev) items[mark.id] = current.copy(dirty = false)
+                remote[Canonicalizer.repoPathFor(mark.id)] = mark.sha
             }
         }
 
@@ -389,12 +452,28 @@ class SyncEngineTest {
         override suspend fun allFolders(): List<Folder> = folders.values.toList()
         override suspend fun folder(id: String): Folder? = folders[id]
         override suspend fun upsertFolder(folder: Folder, dirty: Boolean) {
-            folders[folder.id] = folder.copy(dirty = dirty)
+            val rev = (folders[folder.id]?.rev ?: 0L) + 1L
+            folders[folder.id] = folder.copy(dirty = dirty, rev = rev)
+        }
+
+        override suspend fun upsertFolderIfVersion(
+            folder: Folder,
+            expectedRev: Long?,
+            dirty: Boolean,
+        ): Boolean {
+            val existing = folders[folder.id]
+            val same = if (expectedRev == null) existing == null else existing?.rev == expectedRev
+            if (!same) return false
+            folders[folder.id] = folder.copy(dirty = dirty, rev = (expectedRev ?: 0L) + 1L)
+            return true
         }
 
         override suspend fun hasDirtyFolders(): Boolean = folders.values.any { it.dirty }
-        override suspend fun markFoldersClean(collectionsSha: String?) {
-            folders.replaceAll { _, folder -> folder.copy(dirty = false) }
+        override suspend fun markFoldersClean(marks: List<CleanFolder>, collectionsSha: String?) {
+            for (mark in marks) {
+                val current = folders[mark.id] ?: continue
+                if (current.rev == mark.rev) folders[mark.id] = current.copy(dirty = false)
+            }
             if (collectionsSha != null) remote[FolderFile.PATH] = collectionsSha
         }
 
@@ -425,6 +504,8 @@ class SyncEngineTest {
         var truncated = false
         var failNextUpdateRef = false
         var beforeUpdateRef: (() -> Unit)? = null
+        var duringUpdateRef: (() -> Unit)? = null
+        var refReads = 0
         var initialCommits = 0
         var createdRefs = 0
         var blobReads = 0
@@ -441,6 +522,7 @@ class SyncEngineTest {
         }
 
         override fun getRefHead(etag: String?): RefResponse {
+            refReads++
             val sha = branches[branch] ?: throw GitHubException(
                 status = 409,
                 body = """{"message":"Git Repository is empty."}""",
@@ -504,6 +586,7 @@ class SyncEngineTest {
         }
 
         override fun updateRef(commitSha: String) {
+            duringUpdateRef?.invoke()
             if (failNextUpdateRef) {
                 failNextUpdateRef = false
                 beforeUpdateRef?.invoke()

@@ -31,7 +31,8 @@ object Backup {
             .put("exported_at", Item.nowIso())
         val itemArray = JSONArray()
         for (item in items) {
-            runCatching { JSONObject(item.toJson()) }.getOrNull()?.let(itemArray::put)
+            // 完整备份要连已删除条目的本机正文一起保留，回收站才能在换机后恢复它。
+            runCatching { JSONObject(item.toJson(keepDeletedContent = true)) }.getOrNull()?.let(itemArray::put)
         }
         root.put("items", itemArray)
         val folderArray = JSONArray()

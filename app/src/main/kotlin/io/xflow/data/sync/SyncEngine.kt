@@ -78,8 +78,7 @@ class SyncEngine(
         val client = clientFactory(config)
         return try {
             val start = resolveHead(client, config)
-            if (start.pullFirst) store.setKv(KEY_ETAG, null)
-            val pulled = pull(client, start.sha)
+            val pulled = pull(client, start)
             val pushed = push(
                 client = client,
                 config = config,
@@ -99,6 +98,8 @@ class SyncEngine(
             } else {
                 Outcome.Synced(pulled.applied, pushed)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: GitHubException) {
             failRecord(e.status, friendly(e, config), e.rateLimitReset)
         } catch (e: Exception) {
@@ -139,14 +140,13 @@ class SyncEngine(
 
     private data class PullResult(val applied: Int, val head: String?)
 
-    private suspend fun pull(client: SyncClient, knownHead: String? = null): PullResult {
-        val etag = store.kv(KEY_ETAG)
-        // 空仓库 / 分支还没建：没有可拉的，push 会负责初始化。
-        val ref = tryHead(client, etag) ?: return PullResult(0, knownHead)
-        // 304 不计配额；head 用调用方刚读到的那个，避免多一次请求。
-        if (ref.result is RefResult.NotModified) return PullResult(0, knownHead)
+    private suspend fun pull(client: SyncClient, start: Head): PullResult {
+        if (start.pullFirst) store.setKv(KEY_ETAG, null)
+        // 304 不计配额：head 用上轮缓存的 sync.head，不必再发 ref 请求。
+        if (start.notModified) return PullResult(0, start.sha)
 
-        val head = (ref.result as RefResult.Ok).sha
+        val head = start.sha
+        val etag = if (start.pullFirst) null else start.etag
         val snapshot = client.getTree(client.getCommitTreeSha(head))
 
         // 仓库大到 GitHub 截断 tree 时，条目列表是不完整的：
@@ -154,7 +154,7 @@ class SyncEngine(
         if (snapshot.truncated) {
             val (applied, unreadable) = importZipball(client, head)
             store.setKv(KEY_HEAD, head)
-            store.setKv(KEY_ETAG, etagIfComplete(unreadable == 0, ref.etag))
+            store.setKv(KEY_ETAG, etagIfComplete(unreadable == 0, etag))
             return PullResult(applied, head)
         }
 
@@ -184,8 +184,13 @@ class SyncEngine(
             for ((path, sha) in changed) {
                 val text = client.getBlobText(sha)
                 if (path == FolderFile.PATH) {
-                    // 收藏夹注册表：与书签同规则逐条 LWW，本地未推送的改动不被覆盖
-                    if (applyRemoteFolderFile(text)) applied++
+                    // 收藏夹注册表：与书签同规则逐条 LWW，本地未推送的改动不被覆盖。
+                    // 解析失败和坏条目一样不能确认 etag，否则注册表损坏会永久静默。
+                    when (applyRemoteFolderFile(text)) {
+                        null -> bad += path
+                        true -> applied++
+                        false -> {}
+                    }
                 } else {
                     val item = runCatching { Item.fromJson(text) }.getOrNull()
                     if (item == null) {
@@ -195,7 +200,11 @@ class SyncEngine(
                         bad += path
                         continue
                     }
-                    if (applyRemote(item, sha)) applied++
+                    when (applyRemote(item, sha)) {
+                        ApplyOutcome.APPLIED -> applied++
+                        ApplyOutcome.UNCHANGED -> {}
+                        ApplyOutcome.RETRY -> bad += path
+                    }
                 }
             }
             unreadable = bad.size
@@ -212,7 +221,7 @@ class SyncEngine(
 
         confirmedBlobs?.let { store.replaceRemoteBlobs(it) }
         store.setKv(KEY_HEAD, head)
-        store.setKv(KEY_ETAG, etagIfComplete(unreadable == 0, ref.etag))
+        store.setKv(KEY_ETAG, etagIfComplete(unreadable == 0, etag))
         return PullResult(applied, head)
     }
 
@@ -232,16 +241,26 @@ class SyncEngine(
      * 内容仍然整条 LWW；状态（收藏/已读/笔记/高亮）逐字段 LWW。
      * 本地状态字段更新时保留本地值并标脏，下一次推送把本地状态带上去。
      */
-    private suspend fun applyRemote(item: Item, blobSha: String): Boolean {
-        val local = store.get(item.id)
-        if (local == null) {
-            store.upsert(item, dirty = item.sourceRepaired, blobSha = blobSha)
-            return true
+    private enum class ApplyOutcome { APPLIED, UNCHANGED, RETRY }
+
+    private suspend fun applyRemote(item: Item, blobSha: String): ApplyOutcome {
+        // 拉取合并是“读-算-写”。用 rev 条件写重试：如果期间用户又编辑了条目，
+        // 本次写入失败，重新读取并合并，而不是把新改动覆盖掉。
+        repeat(MAX_MERGE_ATTEMPTS) {
+            val local = store.get(item.id)
+            if (local == null) {
+                if (store.upsertIfVersion(item, expectedRev = null, dirty = item.sourceRepaired, blobSha = blobSha)) {
+                    return ApplyOutcome.APPLIED
+                }
+                return@repeat
+            }
+            val merged = mergeRemote(local, item)
+            if (!merged.changed && local.dirty == merged.dirty) return ApplyOutcome.UNCHANGED
+            if (store.upsertIfVersion(merged.item, local.rev, merged.dirty, blobSha)) {
+                return ApplyOutcome.APPLIED
+            }
         }
-        val merged = mergeRemote(local, item)
-        if (!merged.changed && local.dirty == merged.dirty) return false
-        store.upsert(merged.item, dirty = merged.dirty, blobSha = blobSha)
-        return true
+        return ApplyOutcome.RETRY
     }
 
     private data class MergeResult(val item: Item, val dirty: Boolean, val changed: Boolean)
@@ -249,17 +268,38 @@ class SyncEngine(
     private fun mergeRemote(local: Item, remote: Item): MergeResult {
         val mergedState = local.state.merge(remote.state)
         val contentRemoteWins = remoteWins(local, remote)
-        val localStateWins = mergedState != remote.state
+        // 远端墓碑赢了删除，但本机仍保留条目正文（回收站恢复/撤销时还要用）。
+        // 墓碑序列化仍然是 minimalTombstone，不会把正文推回仓库。
+        val tombstoneWins = contentRemoteWins && remote.deleted
         val base = if (contentRemoteWins) remote else local
-        // 坏链检查是本机状态：pull/合并不能把本地结果重置成 remote 的默认 0。
-        val merged = base.copy(
-            state = mergedState,
-            linkHealth = local.linkHealth,
-            linkCheckedAt = local.linkCheckedAt,
-            linkCode = local.linkCode,
-        )
-        val same = local.updatedAt == merged.updatedAt && local.toJson() == merged.toJson()
+        val localStateWins = !tombstoneWins && mergedState != remote.state
+        val merged = if (tombstoneWins) {
+            base.copy(
+                url = if (local.deleted) base.url else local.url,
+                title = local.title ?: base.title,
+                excerpt = local.excerpt ?: base.excerpt,
+                cover = local.cover ?: base.cover,
+                favicon = local.favicon ?: base.favicon,
+                tags = if (local.tags.isNotEmpty()) local.tags else base.tags,
+                collections = if (local.collections.isNotEmpty()) local.collections else base.collections,
+                rawJson = if (!local.deleted && local.rawJson.isNotBlank()) local.rawJson else base.rawJson,
+                state = mergedState,
+                linkHealth = local.linkHealth,
+                linkCheckedAt = local.linkCheckedAt,
+                linkCode = local.linkCode,
+            )
+        } else {
+            base.copy(
+                state = mergedState,
+                linkHealth = local.linkHealth,
+                linkCheckedAt = local.linkCheckedAt,
+                linkCode = local.linkCode,
+            )
+        }
+        val same = local.updatedAt == merged.updatedAt && local.deleted == merged.deleted &&
+            local.toJson() == merged.toJson()
         val dirty = when {
+            tombstoneWins -> false
             // 本地有未推送内容：远端内容赢了就清 dirty，否则继续推。
             local.dirty -> !contentRemoteWins || localStateWins
             // 本地状态比远端新：需要把状态推上去。
@@ -282,26 +322,37 @@ class SyncEngine(
 
     /**
      * 合并远端收藏夹注册表（逐条 LWW，与书签同规则）。
-     * 返回是否有任何一条真的改动了本地。
+     * 返回：null = 文件不可解析；true/false = 是否真的改动了本地。
      */
-    private suspend fun applyRemoteFolderFile(text: String): Boolean {
-        val file = FolderFile.fromJson(text) ?: return false
+    private suspend fun applyRemoteFolderFile(text: String): Boolean? {
+        val file = FolderFile.fromJson(text) ?: return null
         var applied = false
+        var retry = false
         for (remote in file.folders) {
-            val local = store.folder(remote.id)
-            val accept = when {
-                local == null -> true
-                !local.dirty ->
+            var done = false
+            var tries = 0
+            while (!done && tries < MAX_MERGE_ATTEMPTS) {
+                tries++
+                val local = store.folder(remote.id)
+                val accept = when {
+                    local == null -> true
                     // 与条目同理：比序列化结果，避免重复覆盖
-                    !(local.updatedAt == remote.updatedAt && local.toJson() == remote.toJson())
-                else -> remoteWinsFolder(local, remote)
+                    !local.dirty ->
+                        !(local.updatedAt == remote.updatedAt && local.toJson() == remote.toJson())
+                    else -> remoteWinsFolder(local, remote)
+                }
+                if (!accept) {
+                    done = true
+                    continue
+                }
+                if (store.upsertFolderIfVersion(remote, local?.rev, dirty = false)) {
+                    applied = true
+                    done = true
+                }
             }
-            if (accept) {
-                store.upsertFolder(remote, dirty = false)
-                applied = true
-            }
+            if (!done) retry = true
         }
-        return applied
+        return if (retry) null else applied
     }
 
     private fun remoteWinsFolder(local: Folder, remote: Folder): Boolean {
@@ -320,6 +371,10 @@ class SyncEngine(
         val fullPush: Boolean = false,
         /** 分支刚从一个已有分支接出来：先拉一次，别让新分支上的历史变成"远端有本地无"。 */
         val pullFirst: Boolean = false,
+        /** 本次 ref 响应的 etag（304 时沿用旧值，无需再请求）。 */
+        val etag: String? = null,
+        /** 条件请求命中 304：远端自上次以来无变化，直接用缓存的 head。 */
+        val notModified: Boolean = false,
     )
 
     private suspend fun push(
@@ -377,9 +432,14 @@ class SyncEngine(
                     dirty.associate { it.id to "" }
                 }
 
-                store.markClean(idToSha)
+                // 只清 rev 仍与推送快照一致的 dirty：推送期间用户刚做的编辑要留下来。
+                val cleanMarks = dirty.map { pushed ->
+                    CleanItem(pushed.id, pushed.rev, idToSha[pushed.id] ?: "")
+                }
+                store.markClean(cleanMarks)
                 if (pushFolders) {
                     store.markFoldersClean(
+                        allFolders.map { CleanFolder(it.id, it.rev) },
                         snapshot.entries.firstOrNull { it.path == FolderFile.PATH }?.sha,
                     )
                 }
@@ -387,16 +447,26 @@ class SyncEngine(
                 store.setKv(KEY_ETAG, null)     // head 变了，旧 etag 作废
                 // 只有收藏夹变化时也要让上层知道"确实推了东西"，否则会被误报为"已是最新"。
                 return itemCount + if (pushFolders) 1 else 0
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: GitHubException) {
                 // 另一台设备在这期间推过 → ref 非快进，重读 head 再试
                 if (!e.isConflict || ++attempt >= MAX_PUSH_ATTEMPTS) throw e
                 // 关键：重试前先拉一次。`collections.json` 是整文件覆盖，
                 // 只重读 head 而不合并远端注册表，会把另一台设备刚建的收藏夹冲掉。
                 store.setKv(KEY_ETAG, null)
-                val merged = runCatching { pull(client, head) }.getOrNull()
-                head = merged?.head
-                    ?: (tryHead(client, etag = null)?.result as? RefResult.Ok)?.sha
-                    ?: ensureHead(client, config).sha
+                val freshResp = tryHead(client, etag = null)
+                val fresh = (freshResp?.result as? RefResult.Ok)
+                    ?.let { Head(it.sha, etag = freshResp.etag) }
+                    ?: ensureHead(client, config)
+                val merged = try {
+                    pull(client, fresh)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+                head = merged?.head ?: fresh.sha
                 fullPush = false
                 delay(300L shl attempt)
             }
@@ -442,10 +512,27 @@ class SyncEngine(
         return Head(sha, fullPush = true)
     }
 
-    private fun resolveHead(client: SyncClient, config: GitHubConfig): Head =
-        (tryHead(client, etag = null)?.result as? RefResult.Ok)
-            ?.let { Head(it.sha) }
-            ?: ensureHead(client, config)
+    /**
+     * 读 head 并带上 etag：条件请求 304 时不消耗配额、也不再多发一次 ref 请求，
+     * head 直接用上一轮缓存的 `sync.head`。
+     */
+    private suspend fun resolveHead(client: SyncClient, config: GitHubConfig): Head {
+        val resp = tryHead(client, store.kv(KEY_ETAG)) ?: return ensureHead(client, config)
+        return when (val result = resp.result) {
+            is RefResult.Ok -> Head(result.sha, etag = resp.etag)
+            RefResult.NotModified -> {
+                val cached = store.kv(KEY_HEAD)
+                if (!cached.isNullOrBlank()) {
+                    Head(cached, etag = resp.etag, notModified = true)
+                } else {
+                    val full = tryHead(client, etag = null)
+                    (full?.result as? RefResult.Ok)
+                        ?.let { Head(it.sha, etag = full.etag) }
+                        ?: ensureHead(client, config)
+                }
+            }
+        }
+    }
 
     private fun tryHead(client: SyncClient, etag: String?): RefResponse? =
         try {
@@ -608,13 +695,21 @@ class SyncEngine(
                 if (!entry.isDirectory) {
                     // zipball 里的路径带仓库根目录前缀，只比文件名
                     if (entry.name.substringAfterLast('/') == FolderFile.PATH) {
-                        applyRemoteFolderFile(String(zip.readBytes(), Charsets.UTF_8))
+                        val folderResult = applyRemoteFolderFile(String(zip.readBytes(), Charsets.UTF_8))
+                        if (folderResult == null) unreadable++ else if (folderResult) n++
                     } else if (GitHubClient.isItemPath(entry.name)) {
                         val text = String(zip.readBytes(), Charsets.UTF_8)
                         val item = runCatching { Item.fromJson(text) }.getOrNull()
                         // 走统一的合并逻辑：本地有未推送改动时不能被全量倒入覆盖
-                        if (item == null) unreadable++
-                        else if (applyRemote(item, blobSha = "")) n++
+                        if (item == null) {
+                            unreadable++
+                        } else {
+                            when (applyRemote(item, blobSha = "")) {
+                                ApplyOutcome.APPLIED -> n++
+                                ApplyOutcome.UNCHANGED -> {}
+                                ApplyOutcome.RETRY -> unreadable++
+                            }
+                        }
                     }
                 }
                 zip.closeEntry()
@@ -654,6 +749,7 @@ class SyncEngine(
         private const val KEY_HEAD = "sync.head"
         private const val KEY_ETAG = "sync.etag"
         private const val MAX_PUSH_ATTEMPTS = 5
+        private const val MAX_MERGE_ATTEMPTS = 5
 
         /**
          * 变更文件超过这个数就改用 zipball。

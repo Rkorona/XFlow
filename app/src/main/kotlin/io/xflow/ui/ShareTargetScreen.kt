@@ -43,6 +43,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,12 +79,13 @@ internal fun ShareTargetScreen(
     onFinish: (tags: List<String>, folders: List<String>) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var pickedTags by remember { mutableStateOf(initialTags.toSet()) }
-    var pickedFolders by remember { mutableStateOf(initialCollections.toSet()) }
-    var remaining by remember { mutableIntStateOf(AUTO_FINISH_SECONDS) }
+    val tagSetSaver = remember { listSaver<Set<String>, String>({ it.toList() }, { it.toSet() }) }
+    var pickedTags by rememberSaveable(stateSaver = tagSetSaver) { mutableStateOf(initialTags.toSet()) }
+    var pickedFolders by rememberSaveable(stateSaver = tagSetSaver) { mutableStateOf(initialCollections.toSet()) }
+    var remaining by rememberSaveable { mutableIntStateOf(AUTO_FINISH_SECONDS) }
     // 用户碰过任何一个选择器或输入框之后就不再自动收藏（见 idle）
-    var touched by remember { mutableStateOf(false) }
-    var tagDraft by remember { mutableStateOf("") }
+    var touched by rememberSaveable { mutableStateOf(false) }
+    var tagDraft by rememberSaveable { mutableStateOf("") }
 
     val confirmVerb = if (existing) "更新归类" else "立即收藏"
     val idle = !touched && tagDraft.isBlank()

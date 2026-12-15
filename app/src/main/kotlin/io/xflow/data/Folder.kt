@@ -25,6 +25,8 @@ data class Folder(
     val deleted: Boolean,
     /** 仅本地状态：有未推送改动。不会写进仓库里的 JSON。 */
     val dirty: Boolean = false,
+    /** 仅本地状态：每次落库自增，用于同步写回时检测并发编辑。 */
+    val rev: Long = 0,
 ) {
     /** 展示名：路径的最后一段。 */
     val name: String = path.substringAfterLast('/')

@@ -60,6 +60,38 @@ class ItemStateTest {
     }
 
     @Test
+    fun `unknown state subkeys survive parse merge and serialise`() {
+        val local = ItemState.fromJson(
+            org.json.JSONObject(
+                """{"favorite":{"value":"1","at":"2026-01-01T00:00:00Z","device":"a"},"future":{"x":1}}""",
+            ),
+        )
+        val remote = ItemState.fromJson(
+            org.json.JSONObject("""{"future":{"x":2},"another":"keep"}"""),
+        )
+        val merged = local.merge(remote)
+        val json = merged.toJson()
+
+        assertEquals("同键冲突按字典序取大者（确定性）", 2, json.getJSONObject("future").getInt("x"))
+        assertEquals("keep", json.getString("another"))
+        assertEquals("1", json.getJSONObject("favorite").getString("value"))
+        assertEquals(
+            "合并方向不影响结果",
+            merged.unknownJson,
+            remote.merge(local).unknownJson,
+        )
+        // 键顺序不同但语义相同的 state 必须判等，否则两台设备会反复标脏空推。
+        val reordered = ItemState.fromJson(
+            org.json.JSONObject(
+                """{"future":{"x":2},"favorite":{"value":"1","at":"2026-01-01T00:00:00Z","device":"a"},"another":"keep"}""",
+            ),
+        )
+        assertEquals(reordered.unknownJson, merged.unknownJson)
+        assertEquals(reordered, merged)
+        assertFalse("带未知子键的 state 不能被视为空", merged.isEmpty)
+    }
+
+    @Test
     fun `empty state serialises to an empty object`() {
         assertEquals(0, ItemState().toJson().length())
         assertTrue(ItemState.fromJson(null).isEmpty)

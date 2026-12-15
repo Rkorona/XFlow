@@ -111,9 +111,10 @@ class MemberLikePatternsTest {
     fun `site 同时匹配裸域名和子域名`() {
         val (where, args) = itemFilterFor(null, null, null, site = "https://Github.com/explore")
         assertTrue(where.contains("url LIKE ? ESCAPE"))
-        assertEquals(2, args.size)
-        assertTrue(args.any { it == "%://github.com%" })
-        assertTrue(args.any { it == "%://%.github.com%" })
+        assertEquals(8, args.size)
+        assertTrue(args.any { it == "%://github.com/%" })
+        assertTrue(args.any { it == "%://%.github.com/%" })
+        assertFalse("不能用无边界 % 前缀，否则命中 github.com.evil.com", args.any { it == "%://github.com%" })
     }
 
     @Test

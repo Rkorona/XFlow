@@ -5,7 +5,9 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -38,6 +40,18 @@ class SyncWorker(
 
     companion object {
         private const val PERIODIC = "xflow-sync-periodic"
+        private const val ONESHOT = "xflow-sync-oneshot"
+
+        /** 立即安排一轮后台同步（分享目标改归类等不在 ViewModel 里的写入用）。 */
+        fun enqueueOneShot(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                ONESHOT,
+                ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<SyncWorker>()
+                    .setConstraints(networkConstraint())
+                    .build(),
+            )
+        }
 
         fun schedulePeriodic(context: Context) {
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(

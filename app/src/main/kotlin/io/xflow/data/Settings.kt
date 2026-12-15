@@ -143,8 +143,12 @@ class Settings(context: Context) : SyncSettings {
             }.apply()
         }
 
-    /** 是否有 PAT。读失败（例如恢复备份后 Keystore 密钥丢失）返回 false。 */
-    val hasToken: Boolean get() = !token.isNullOrBlank()
+    /**
+     * 是否有 PAT。判断“密文是否存在”而不做 Keystore 解密：
+     * 这个属性在设置页每次重组都会被调用，AES 解密不能放在主线程组合里。
+     * 密文解不开（例如恢复备份后 Keystore 密钥丢失）会在实际同步时由 [config] 报错。
+     */
+    val hasToken: Boolean get() = !prefs.getString(KEY_TOKEN, null).isNullOrBlank()
 
     var token: String?
         get() = prefs.getString(KEY_TOKEN, null)?.let { blob ->

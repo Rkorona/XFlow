@@ -61,6 +61,10 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     private val _unfiledCount = MutableStateFlow(0)
     val unfiledCount = _unfiledCount.asStateFlow()
 
+    /** 坏链管理页专用的全量列表（不受首页搜索/筛选影响）。 */
+    private val _linkItems = MutableStateFlow<List<Item>>(emptyList())
+    val linkItems = _linkItems.asStateFlow()
+
     /** 回收站内的书签墓碑；只由回收站页面订阅。 */
     private val _deletedItems = MutableStateFlow<List<Item>>(emptyList())
     val deletedItems = _deletedItems.asStateFlow()
@@ -128,6 +132,10 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     }
 
     internal var pushJob: Job? = null
+
+    /** 同步进行中收到的再次同步请求：本轮结束后补跑一次（防抖推送不能丢）。 */
+    internal var syncRerunRequested: Boolean = false
+    internal var syncRerunAnnounce: Boolean = false
 
     /** 上一次全量刷新时看到的库版本；用来让 ON_RESUME 在没人写过库时直接跳过。 */
     private var seenVersion: Long = -1L
@@ -380,6 +388,10 @@ class AppViewModel(internal val container: AppContainer) : ViewModel() {
     /** 回收站进入时轻量刷新，不影响首页筛选状态。 */
     internal suspend fun reloadDeletedItems() {
         _deletedItems.value = container.store.deletedForUi()
+    }
+
+    internal suspend fun reloadLinkItems() {
+        _linkItems.value = container.store.queryForUi()
     }
 
     fun refreshTrash() {

@@ -2,7 +2,9 @@ package io.xflow.ui
 
 import androidx.lifecycle.viewModelScope
 import io.xflow.ui.theme.AppTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // 视图模型：同步设置与连通性测试。
 
@@ -21,11 +23,14 @@ fun AppViewModel.saveSettings(
     onSaved: () -> Unit = {},
 ) {
     viewModelScope.launch {
-        container.settings.owner = owner
-        container.settings.repo = repo
-        container.settings.branch = branch
-        container.settings.device = device
-        if (!token.isNullOrBlank()) container.settings.token = token
+        // 写 PAT 要跑 Keystore AES 加密，放 IO 线程，别卡点击帧。
+        withContext(Dispatchers.IO) {
+            container.settings.owner = owner
+            container.settings.repo = repo
+            container.settings.branch = branch
+            container.settings.device = device
+            if (!token.isNullOrBlank()) container.settings.token = token
+        }
         refreshGithubOwner()
         announce("已保存配置")
         onSaved()

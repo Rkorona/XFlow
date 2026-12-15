@@ -84,6 +84,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.xflow.data.Folder
 import io.xflow.data.Item
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
@@ -193,6 +194,12 @@ internal fun CollectionScreen(
     LaunchedEffect(folderSelectionMode) { onSelectionModeChange(folderSelectionMode) }
 
     val colors = MaterialTheme.colorScheme
+    // 首次进入时 folders 还没加载完，不能立即判定“已删除”；等一下仍找不到就给出口。
+    var folderWaitElapsed by remember(folderId) { mutableStateOf(false) }
+    LaunchedEffect(folderId) {
+        delay(600)
+        folderWaitElapsed = true
+    }
     if (folder == null) {
         Box(
             modifier = Modifier
@@ -200,7 +207,19 @@ internal fun CollectionScreen(
                 .background(colors.surface),
             contentAlignment = Alignment.Center,
         ) {
-            LoadingIndicator(color = colors.primary)
+            if (folderWaitElapsed) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("收藏夹不存在或已被删除", style = MaterialTheme.typography.titleMedium)
+                    FilledTonalButton(onClick = onBack, shape = CircleShape) {
+                        Text("返回")
+                    }
+                }
+            } else {
+                LoadingIndicator(color = colors.primary)
+            }
         }
         return
     }

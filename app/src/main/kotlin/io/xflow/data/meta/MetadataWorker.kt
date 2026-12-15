@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import io.xflow.container
 import io.xflow.data.Item
 import io.xflow.data.Store
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 
@@ -58,17 +59,17 @@ class MetadataWorker(
             return false
         }
 
-        return runCatching { fetcher.fetch(item.url) }.fold(
-            onSuccess = { page ->
-                val changed = applyMetadata(store, item, page.meta)
-                store.markMetaDone(id)
-                changed
-            },
-            onFailure = { error ->
-                store.markMetaFailed(id, error.message ?: error.javaClass.simpleName)
-                false
-            },
-        )
+        return try {
+            val page = fetcher.fetch(item.url)
+            val changed = applyMetadata(store, item, page.meta)
+            store.markMetaDone(id)
+            changed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (error: Exception) {
+            store.markMetaFailed(id, error.message ?: error.javaClass.simpleName)
+            false
+        }
     }
 
     private suspend fun applyMetadata(store: Store, item: Item, meta: PageMeta): Boolean {

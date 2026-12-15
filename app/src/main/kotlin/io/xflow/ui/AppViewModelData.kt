@@ -43,24 +43,35 @@ fun AppViewModel.importJson(raw: String) {
         for (item in parsed.items) {
             val local = container.store.get(item.id)
             if (local != null) {
-                val same = local.updatedAt == item.updatedAt && local.toJson() == item.toJson()
-                if (same || isNewer(local.updatedAt, item.updatedAt)) {
-                    skipped++
-                    continue
+                // 内容按 updated_at LWW，状态字段仍按 ADR 0010 的字段级 LWW 合并：
+                // 备份与本地可能 updated_at 相同，但本地收藏/笔记更新。
+                val mergedState = local.state.merge(item.state)
+                val contentSource = when {
+                    isNewer(item.updatedAt, local.updatedAt) -> item
+                    isNewer(local.updatedAt, item.updatedAt) -> local
+                    item.device > local.device -> item
+                    else -> local
                 }
-                updated++
-            } else {
-                added++
-            }
-            itemsToWrite += if (local != null) {
-                item.copy(
+                val candidate = contentSource.copy(
+                    state = mergedState,
                     linkHealth = local.linkHealth,
                     linkCheckedAt = local.linkCheckedAt,
                     linkCode = local.linkCode,
                 )
-            } else {
-                item
+                val sameContent = contentSource === local ||
+                    (local.updatedAt == contentSource.updatedAt &&
+                        local.device == contentSource.device &&
+                        local.toJson() == contentSource.toJson())
+                if (sameContent && mergedState == local.state) {
+                    skipped++
+                    continue
+                }
+                updated++
+                itemsToWrite += candidate
+                continue
             }
+            added++
+            itemsToWrite += item
         }
 
         val foldersToWrite = mutableListOf<Folder>()

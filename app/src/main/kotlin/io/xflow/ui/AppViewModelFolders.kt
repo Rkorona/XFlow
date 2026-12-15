@@ -54,7 +54,12 @@ fun AppViewModel.deleteFolders(selected: List<Folder>) {
         if (doomed.isEmpty()) return@launch
 
         val doomedPaths = doomed.map { it.path }.toSet()
-        container.store.upsertFolders(doomed.map { it.copy(deleted = true) }, dirty = true)
+        // 软删除必须推进 updated_at（ADR D6）：否则旧墓碑在并发修改里会按 LWW 输掉。
+        val now = Item.nowIso()
+        container.store.upsertFolders(
+            doomed.map { it.copy(deleted = true, updatedAt = now) },
+            dirty = true,
+        )
 
         // 一次读取活动书签，再统一剔除所选收藏夹路径，避免父子收藏夹重复扫描。
         val detached = container.store.queryForUi().mapNotNull { item ->
@@ -139,13 +144,6 @@ private fun AppViewModel.relocateFolder(
         val newPath = if (parent.isEmpty()) newName else "$parent/$newName"
         if (newPath == folder.path) return@launch
 
-        // 目标位置已经有同名收藏夹：合并会丢 created_at / 成员语义，直接拒绝。
-        val collision = container.store.folder(Folder.idOf(newPath))
-        if (collision != null && !collision.deleted && collision.id != folder.id) {
-            announce("目标位置已有收藏夹「$newPath」")
-            return@launch
-        }
-
         // 注册表里的子树 + 派生收藏夹（只在内存里、注册表没建过）都要能改名/移动；
         // 派生节点落库时现造一条记录，旧路径补一条墓碑。
         val registered = container.store.allFolders().filter {
@@ -161,8 +159,22 @@ private fun AppViewModel.relocateFolder(
         val renames = affected.map { f ->
             f to (newPath + f.path.removePrefix(folder.path))
         }
+        // 目标位置（包括子树里的任意节点）已经有同名收藏夹：拒绝，避免覆盖已有记录。
+        val affectedIds = affected.mapTo(HashSet()) { it.id }
+        val collisionPath = renames.firstNotNullOfOrNull { (_, targetPath) ->
+            val existing = container.store.folder(Folder.idOf(targetPath))
+            targetPath.takeIf { existing != null && !existing.deleted && existing.id !in affectedIds }
+        }
+        if (collisionPath != null) {
+            announce("目标位置已有收藏夹「$collisionPath」")
+            return@launch
+        }
         // 旧路径打墓碑 + 新路径重建，两个批量事务（旧写法是逐条 upsertFolder）
-        container.store.upsertFolders(renames.map { it.first.copy(deleted = true) }, dirty = true)
+        val now = Item.nowIso()
+        container.store.upsertFolders(
+            renames.map { (f, _) -> f.copy(deleted = true, updatedAt = now) },
+            dirty = true,
+        )
         container.store.upsertFolders(
             renames.map { (f, newPathForNode) ->
                 Folder.create(path = newPathForNode, createdAt = f.createdAt)

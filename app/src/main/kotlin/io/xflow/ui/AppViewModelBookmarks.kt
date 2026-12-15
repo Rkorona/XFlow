@@ -55,12 +55,14 @@ fun AppViewModel.addUrl(
  */
 fun AppViewModel.fillMissingMetadata() {
     viewModelScope.launch {
-        val ids = container.store.idsMissingMeta()
+        // 用户显式要求补全：连之前自动重试到上限的条目一起清零重排，
+        // 否则 enqueueMeta 的 INSERT OR IGNORE 会让它们永远卡在 attempts=3。
+        val ids = container.store.idsMissingMeta(includeFailed = true)
         if (ids.isEmpty()) {
             announce("没有需要补全的条目")
             return@launch
         }
-        container.store.enqueueMeta(ids)
+        container.store.requeueMeta(ids)
         MetadataWorker.enqueue(container.appContext)
         announce("已排入 ${ids.size} 条，后台抓取中…")
 

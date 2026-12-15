@@ -38,30 +38,91 @@ const b64 = (text) =>
     .toString('base64')
     .replace(/(.{20})/g, '$1\n');
 
-test('first push into an empty repo creates the branch', async () => {
+test('first push into an empty repo bootstraps via Contents API then pushes', async () => {
   const fetchImpl = fakeFetch((req) => {
-    if (req.url.endsWith('/git/ref/heads/main')) return { status: 409, body: { message: 'Git Repository is empty.' } };
+    if (req.url.endsWith('/git/ref/heads/main')) {
+      return { status: 409, body: { message: 'Git Repository is empty.' } };
+    }
+    if (req.method === 'GET' && req.url === 'https://api.github.com/repos/me/xflow-data') {
+      return { status: 200, body: { default_branch: 'main', private: true } };
+    }
+    if (req.method === 'PUT' && req.url.endsWith('/contents/README.md')) {
+      return { status: 201, body: { commit: { sha: 'init-commit' } } };
+    }
+    if (req.url.endsWith('/git/commits/init-commit')) {
+      return { status: 200, body: { tree: { sha: 'init-tree' } } };
+    }
     if (req.url.endsWith('/git/trees')) return { status: 201, body: { sha: 'root-tree' } };
     if (req.url.endsWith('/git/commits')) return { status: 201, body: { sha: 'commit-1' } };
-    if (req.url.endsWith('/git/refs')) return { status: 201, body: {} };
-    return { status: 500, body: { message: `unexpected ${req.url}` } };
+    if (req.url.endsWith('/git/refs/heads/main')) return { status: 200, body: {} };
+    return { status: 500, body: { message: `unexpected ${req.method} ${req.url}` } };
   });
 
   const gh = new GitHub({ ...CONFIG, fetchImpl });
   const result = await gh.pushItems([{ path: 'items/3f/3fa8c1d2e4b5.json', item: { id: 'x' } }], 'msg');
 
   assert.equal(result.commit, 'commit-1');
+  const seed = fetchImpl.calls.find((c) => c.method === 'PUT' && c.url.endsWith('/contents/README.md'));
+  assert.ok(seed, '空仓库必须先用 Contents API 建首个 commit（Git Data API 对空仓库返回 409）');
+  assert.equal(seed.body.branch, 'main');
+
   const tree = fetchImpl.calls.find((c) => c.url.endsWith('/git/trees'));
-  assert.equal(tree.body.base_tree, undefined, '空仓库的首个 commit 不能带 base_tree');
+  assert.equal(tree.body.base_tree, 'init-tree');
   assert.equal(tree.body.tree[0].content, JSON.stringify({ id: 'x' }, null, 2), '内容必须内联');
 
   const commit = fetchImpl.calls.find((c) => c.method === 'POST' && c.url.endsWith('/git/commits'));
-  assert.deepEqual(commit.body.parents, []);
+  assert.deepEqual(commit.body.parents, ['init-commit']);
 
-  const createdRef = fetchImpl.calls.find((c) => c.url.endsWith('/git/refs'));
-  assert.equal(createdRef.method, 'POST');
-  assert.equal(createdRef.body.ref, 'refs/heads/main');
-  assert.equal(createdRef.body.sha, 'commit-1');
+  const patchRef = fetchImpl.calls.find((c) => c.method === 'PATCH');
+  assert.equal(patchRef.body.sha, 'commit-1');
+});
+
+test('non-fast-forward retry calls refresh so remote edits are re-merged', async () => {
+  let refPatches = 0;
+  const heads = ['head-1', 'head-2'];
+  const fetchImpl = fakeFetch((req) => {
+    if (req.url.endsWith('/git/ref/heads/main')) {
+      const sha = refPatches === 0 ? heads[0] : heads[1];
+      return { status: 200, body: { object: { sha } } };
+    }
+    if (req.url.includes('/git/commits/')) {
+      return { status: 200, body: { tree: { sha: 'tree-of-' + req.url.split('/').pop() } } };
+    }
+    if (req.url.endsWith('/git/trees')) return { status: 201, body: { sha: 'new-tree' } };
+    if (req.url.endsWith('/git/commits')) return { status: 201, body: { sha: 'new-commit-' + refPatches } };
+    if (req.url.endsWith('/git/refs/heads/main')) {
+      refPatches += 1;
+      if (refPatches === 1) {
+        return { status: 422, body: { message: 'Update is not a fast forward' } };
+      }
+      return { status: 200, body: {} };
+    }
+    return { status: 500, body: {} };
+  });
+
+  const gh = new GitHub({ ...CONFIG, fetchImpl });
+  let refreshes = 0;
+  const result = await gh.pushItems(
+    [{ path: 'items/aa/aaaaaaaaaaaa.json', item: { id: 'aaaaaaaaaaaa', title: 'old' } }],
+    'msg',
+    {
+      refresh: async () => {
+        refreshes += 1;
+        return [{
+          path: 'items/aa/aaaaaaaaaaaa.json',
+          item: { id: 'aaaaaaaaaaaa', title: 'merged with remote', tags: ['remote-tag'] },
+        }];
+      },
+    },
+  );
+
+  assert.equal(refreshes, 1, '冲突后必须调用 refresh 重新合并');
+  assert.equal(result.commit, 'new-commit-1');
+  const treeCalls = fetchImpl.calls.filter((c) => c.url.endsWith('/git/trees'));
+  assert.equal(treeCalls.length, 2);
+  assert.equal(treeCalls[1].body.base_tree, 'tree-of-head-2', '重试必须基于最新的 head');
+  assert.match(treeCalls[1].body.tree[0].content, /merged with remote/);
+  assert.match(treeCalls[1].body.tree[0].content, /remote-tag/);
 });
 
 test('a push is exactly three content creating requests and one commit', async () => {
@@ -127,6 +188,30 @@ test('a non fast forward push retries against the fresh head', async () => {
   const treeCalls = fetchImpl.calls.filter((c) => c.url.endsWith('/git/trees'));
   assert.equal(treeCalls.length, 2);
   assert.equal(treeCalls[1].body.base_tree, 'tree-of-head-2', '重试必须基于最新的 head');
+});
+
+test('resolveExistingBranch falls back to the default branch when configured branch is missing', async () => {
+  const fetchImpl = fakeFetch((req) => {
+    if (req.url.endsWith('/git/ref/heads/xflow')) return { status: 404, body: { message: 'Not Found' } };
+    if (req.method === 'GET' && req.url === 'https://api.github.com/repos/me/xflow-data') {
+      return { status: 200, body: { default_branch: 'main' } };
+    }
+    if (req.url.endsWith('/git/ref/heads/main')) {
+      return { status: 200, body: { object: { sha: 'main-head' } } };
+    }
+    if (req.url.includes('/contents/items/aa/aaaaaaaaaaaa.json')) {
+      return { status: 200, body: { content: b64(JSON.stringify({ id: 'aaaaaaaaaaaa', tags: ['remote'] })) } };
+    }
+    return { status: 500, body: {} };
+  });
+  const gh = new GitHub({ ...CONFIG, branch: 'xflow', fetchImpl });
+
+  const ref = await gh.resolveExistingBranch();
+  assert.equal(ref, 'main');
+  const item = await gh.readItem('items/aa/aaaaaaaaaaaa.json', ref);
+  assert.deepEqual(item.tags, ['remote']);
+  const readCall = fetchImpl.calls.find((c) => c.url.includes('/contents/'));
+  assert.match(readCall.url, /\?ref=main$/);
 });
 
 test('readItem returns null for a missing file instead of throwing', async () => {

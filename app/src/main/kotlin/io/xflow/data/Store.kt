@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import io.xflow.data.sync.CleanFolder
+import io.xflow.data.sync.CleanItem
 import io.xflow.data.sync.SyncStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -45,6 +47,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
             """
             CREATE TABLE items (
                 id            TEXT PRIMARY KEY,
+                id_algo       INTEGER NOT NULL DEFAULT 1,
                 canonical_url TEXT NOT NULL,
                 url           TEXT NOT NULL,
                 title         TEXT,
@@ -68,7 +71,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
                 state_json    TEXT NOT NULL DEFAULT '{}',
                 link_status   INTEGER NOT NULL DEFAULT 0,
                 link_checked_at TEXT,
-                link_code     INTEGER
+                link_code     INTEGER,
+                rev           INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),
         )
@@ -106,6 +110,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
             db.execSQL("ALTER TABLE items ADD COLUMN link_status INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE items ADD COLUMN link_checked_at TEXT")
             db.execSQL("ALTER TABLE items ADD COLUMN link_code INTEGER")
+        }
+        if (oldVersion < 7) {
+            db.execSQL("ALTER TABLE items ADD COLUMN id_algo INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE items ADD COLUMN rev INTEGER NOT NULL DEFAULT 0")
+            // v1/v2 刚在上面用 createFoldersTable() 建表，已经包含 rev，不能再加一次。
+            if (oldVersion >= 3) {
+                db.execSQL("ALTER TABLE folders ADD COLUMN rev INTEGER NOT NULL DEFAULT 0")
+            }
         }
     }
 
@@ -235,7 +247,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 deleted    INTEGER NOT NULL DEFAULT 0,
-                dirty      INTEGER NOT NULL DEFAULT 0
+                dirty      INTEGER NOT NULL DEFAULT 0,
+                rev        INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),
         )
@@ -244,10 +257,45 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
     // ---------------------------------------------------------------- 读写
 
     override suspend fun upsert(item: Item, dirty: Boolean, blobSha: String?) = write { db ->
-        val baseRaw = item.rawForWrite(db)
+        val existing = existingRows(db, listOf(item.id))[item.id]
+        val baseRaw = if (item.hasRawJson) null else existing?.raw
         db.insertWithOnConflict(
-            TABLE_ITEMS, null, item.toValues(dirty, blobSha, baseRaw), SQLiteDatabase.CONFLICT_REPLACE,
+            TABLE_ITEMS,
+            null,
+            item.toValues(
+                dirty = dirty,
+                blobSha = blobSha,
+                baseRaw = baseRaw,
+                rev = (existing?.rev ?: 0L) + 1L,
+                metaDone = existing?.metaDone ?: 0,
+            ),
+            SQLiteDatabase.CONFLICT_REPLACE,
         )
+    }
+
+    override suspend fun upsertIfVersion(
+        item: Item,
+        expectedRev: Long?,
+        dirty: Boolean,
+        blobSha: String?,
+    ): Boolean = writeResult { db ->
+        val existing = existingRows(db, listOf(item.id))[item.id]
+        val stillSame = if (expectedRev == null) existing == null else existing?.rev == expectedRev
+        if (!stillSame) return@writeResult false
+        val baseRaw = if (item.hasRawJson) null else existing?.raw
+        db.insertWithOnConflict(
+            TABLE_ITEMS,
+            null,
+            item.toValues(
+                dirty = dirty,
+                blobSha = blobSha,
+                baseRaw = baseRaw,
+                rev = (expectedRev ?: 0L) + 1L,
+                metaDone = existing?.metaDone ?: 0,
+            ),
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+        true
     }
 
     /**
@@ -255,13 +303,20 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
      * 旧写法是调用方 `forEach { upsert() }` —— 选中 50 条就是 50 个独立事务。
      */
     suspend fun upsertAll(items: List<Item>, dirty: Boolean) = write { db ->
-        val baseRaw = existingRaws(db, items.filter { !it.hasRawJson }.map { it.id })
+        val existing = existingRows(db, items.map { it.id })
         db.transaction {
             items.forEach {
+                val old = existing[it.id]
                 db.insertWithOnConflict(
                     TABLE_ITEMS,
                     null,
-                    it.toValues(dirty, null, baseRaw[it.id]),
+                    it.toValues(
+                        dirty = dirty,
+                        blobSha = null,
+                        baseRaw = if (it.hasRawJson) null else old?.raw,
+                        rev = (old?.rev ?: 0L) + 1L,
+                        metaDone = old?.metaDone ?: 0,
+                    ),
                     SQLiteDatabase.CONFLICT_REPLACE,
                 )
             }
@@ -296,20 +351,25 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         ).use { c -> buildList { while (c.moveToNext()) add(c.toItem()) } }
     }
 
-    /** 写库前拿到「库里现有的原始 JSON」，否则会把其他客户端写的未知字段冲掉。 */
-    private fun Item.rawForWrite(db: SQLiteDatabase): String? =
-        if (hasRawJson) null else existingRaws(db, listOf(id))[id]
+    private data class ExistingRow(val raw: String, val rev: Long, val metaDone: Int)
 
-    private fun existingRaws(db: SQLiteDatabase, ids: List<String>): Map<String, String> {
+    /** 一次性拿到一批现有行的 raw / rev / meta_done（避免批量写时逐条查）。 */
+    private fun existingRows(db: SQLiteDatabase, ids: List<String>): Map<String, ExistingRow> {
         if (ids.isEmpty()) return emptyMap()
-        val out = HashMap<String, String>(ids.size)
+        val out = HashMap<String, ExistingRow>(ids.size)
         for (chunk in ids.chunked(MAX_SQL_VARS)) {
             val placeholders = chunk.joinToString(",") { "?" }
             db.rawQuery(
-                "SELECT id, raw FROM items WHERE id IN ($placeholders)",
+                "SELECT id, raw, rev, meta_done FROM items WHERE id IN ($placeholders)",
                 chunk.toTypedArray(),
             ).use { c ->
-                while (c.moveToNext()) out[c.getString(0)] = c.getString(1) ?: ""
+                while (c.moveToNext()) {
+                    out[c.getString(0)] = ExistingRow(
+                        raw = c.getString(1) ?: "",
+                        rev = c.getLong(2),
+                        metaDone = c.getInt(3),
+                    )
+                }
             }
         }
         return out
@@ -431,20 +491,57 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
     // ---------------------------------------------------------------- 收藏夹
 
     override suspend fun upsertFolder(folder: Folder, dirty: Boolean) = write { db ->
+        val rev = (existingFolderRevs(db, listOf(folder.id))[folder.id] ?: 0L) + 1L
         db.insertWithOnConflict(
-            TABLE_FOLDERS, null, folder.toFolderValues(dirty), SQLiteDatabase.CONFLICT_REPLACE,
+            TABLE_FOLDERS, null, folder.toFolderValues(dirty, rev), SQLiteDatabase.CONFLICT_REPLACE,
         )
+    }
+
+    override suspend fun upsertFolderIfVersion(
+        folder: Folder,
+        expectedRev: Long?,
+        dirty: Boolean,
+    ): Boolean = writeResult { db ->
+        val existingRev = existingFolderRevs(db, listOf(folder.id))[folder.id]
+        val stillSame = if (expectedRev == null) existingRev == null else existingRev == expectedRev
+        if (!stillSame) return@writeResult false
+        db.insertWithOnConflict(
+            TABLE_FOLDERS,
+            null,
+            folder.toFolderValues(dirty, (expectedRev ?: 0L) + 1L),
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+        true
     }
 
     /** 批量写收藏夹：重命名一棵子树 / 删除一棵子树时用，一个事务搞定。 */
     suspend fun upsertFolders(folders: List<Folder>, dirty: Boolean) = write { db ->
+        val revs = existingFolderRevs(db, folders.map { it.id })
         db.transaction {
             folders.forEach {
                 db.insertWithOnConflict(
-                    TABLE_FOLDERS, null, it.toFolderValues(dirty), SQLiteDatabase.CONFLICT_REPLACE,
+                    TABLE_FOLDERS,
+                    null,
+                    it.toFolderValues(dirty, (revs[it.id] ?: 0L) + 1L),
+                    SQLiteDatabase.CONFLICT_REPLACE,
                 )
             }
         }
+    }
+
+    private fun existingFolderRevs(db: SQLiteDatabase, ids: List<String>): Map<String, Long> {
+        if (ids.isEmpty()) return emptyMap()
+        val out = HashMap<String, Long>(ids.size)
+        for (chunk in ids.chunked(MAX_SQL_VARS)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            db.rawQuery(
+                "SELECT id, rev FROM folders WHERE id IN ($placeholders)",
+                chunk.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) out[c.getString(0)] = c.getLong(1)
+            }
+        }
+        return out
     }
 
     override suspend fun folder(id: String): Folder? = read { db ->
@@ -469,18 +566,27 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    /** 推送成功后清掉 dirty，并记下 collections.json 的新 blob sha。 */
-    override suspend fun markFoldersClean(collectionsSha: String?) = write { db ->
-        db.update(TABLE_FOLDERS, ContentValues().apply { put("dirty", 0) }, "dirty = 1", null)
-        if (collectionsSha != null) {
-            db.insertWithOnConflict(
-                TABLE_REMOTE_BLOBS, null,
-                ContentValues().apply {
-                    put("path", FolderFile.PATH)
-                    put("sha", collectionsSha)
-                },
-                SQLiteDatabase.CONFLICT_REPLACE,
-            )
+    /** 推送成功后只清那些 rev 没变的 dirty，并记下 collections.json 的新 blob sha。 */
+    override suspend fun markFoldersClean(marks: List<CleanFolder>, collectionsSha: String?) = write { db ->
+        db.transaction {
+            for (mark in marks) {
+                db.update(
+                    TABLE_FOLDERS,
+                    ContentValues().apply { put("dirty", 0) },
+                    "id = ? AND rev = ?",
+                    arrayOf(mark.id, mark.rev.toString()),
+                )
+            }
+            if (collectionsSha != null) {
+                db.insertWithOnConflict(
+                    TABLE_REMOTE_BLOBS, null,
+                    ContentValues().apply {
+                        put("path", FolderFile.PATH)
+                        put("sha", collectionsSha)
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                )
+            }
         }
     }
 
@@ -503,21 +609,21 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         items + folders
     }
 
-    /** 推送成功后把 id -> 新 blob sha 写回，并清掉 dirty。 */
-    override suspend fun markClean(idToSha: Map<String, String>) = write { db ->
+    /** 推送成功后把 rev 仍一致的条目清 dirty；推送期间又被编辑的保留 dirty，留给下一轮。 */
+    override suspend fun markClean(marks: List<CleanItem>) = write { db ->
         db.beginTransaction()
         try {
-            for ((id, sha) in idToSha) {
+            for (mark in marks) {
                 val cv = ContentValues().apply {
-                    put("blob_sha", sha)
+                    put("blob_sha", mark.sha)
                     put("dirty", 0)
                 }
-                db.update(TABLE_ITEMS, cv, "id = ?", arrayOf(id))
+                db.update(TABLE_ITEMS, cv, "id = ? AND rev = ?", arrayOf(mark.id, mark.rev.toString()))
                 db.insertWithOnConflict(
                     TABLE_REMOTE_BLOBS, null,
                     ContentValues().apply {
-                        put("path", Canonicalizer.repoPathFor(id))
-                        put("sha", sha)
+                        put("path", Canonicalizer.repoPathFor(mark.id))
+                        put("sha", mark.sha)
                     },
                     SQLiteDatabase.CONFLICT_REPLACE,
                 )
@@ -676,6 +782,21 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         db.update(TABLE_ITEMS, ContentValues().apply { put("meta_done", 0) }, "id = ?", arrayOf(id))
     }
 
+    /** 批量重排（「补全缺失元数据」）：清零失败次数，否则达到上限的行永远不会再被处理。 */
+    suspend fun requeueMeta(ids: Collection<String>) = write { db ->
+        if (ids.isEmpty()) return@write
+        db.transaction {
+            for (id in ids) {
+                db.execSQL(
+                    "INSERT INTO pending_meta (id, attempts, last_error) VALUES (?, 0, NULL) " +
+                        "ON CONFLICT(id) DO UPDATE SET attempts = 0, last_error = NULL",
+                    arrayOf(id),
+                )
+                db.update(TABLE_ITEMS, ContentValues().apply { put("meta_done", 0) }, "id = ?", arrayOf(id))
+            }
+        }
+    }
+
     suspend fun markMetaDone(id: String) = write { db ->
         db.delete("pending_meta", "id = ?", arrayOf(id))
         db.update(TABLE_ITEMS, ContentValues().apply { put("meta_done", 1) }, "id = ?", arrayOf(id))
@@ -706,11 +827,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
      * 标题常由分享端 / 浏览器扩展提前写好 —— 如果只看标题，
      * 这些条目永远进不了抓取队列，封面和 favicon 就一直是空的。
      */
-    suspend fun idsMissingMeta(limit: Int = 500): List<String> = read { db ->
+    suspend fun idsMissingMeta(
+        limit: Int = 500,
+        includeFailed: Boolean = false,
+    ): List<String> = read { db ->
+        val failedFilter = if (includeFailed) "" else
+            " AND id NOT IN (SELECT id FROM pending_meta WHERE attempts >= $META_MAX_ATTEMPTS)"
         db.rawQuery(
             "SELECT id FROM items WHERE deleted = 0 AND meta_done = 0 " +
                 "AND (title IS NULL OR TRIM(title) = '' " +
-                "OR cover IS NULL OR TRIM(cover) = '') ORDER BY created_at DESC LIMIT ?",
+                "OR cover IS NULL OR TRIM(cover) = '')$failedFilter " +
+                "ORDER BY created_at DESC LIMIT ?",
             arrayOf(limit.toString()),
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
     }
@@ -763,6 +890,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
+    private suspend fun <T> writeResult(block: (SQLiteDatabase) -> T): T =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val result = block(writableDatabase)
+                writeCounter.incrementAndGet()
+                result
+            }
+        }
+
     /** 在一个 SQLite 事务里跑 [block]（已经持有 mutex，别在外面再嵌套 write）。 */
     private fun SQLiteDatabase.transaction(block: () -> Unit) {
         beginTransaction()
@@ -774,8 +910,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         }
     }
 
-    private fun Item.toValues(dirty: Boolean, blobSha: String?, baseRaw: String?) = ContentValues().apply {
+    private fun Item.toValues(
+        dirty: Boolean,
+        blobSha: String?,
+        baseRaw: String?,
+        rev: Long,
+        metaDone: Int,
+    ) = ContentValues().apply {
         put("id", id)
+        put("id_algo", idAlgo)
         put("canonical_url", canonicalUrl)
         put("url", url)
         put("title", title)
@@ -796,9 +939,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
         put("link_status", linkHealth)
         put("link_checked_at", linkCheckedAt)
         put("link_code", linkCode)
-        put("raw", toJson(baseRaw))
+        put("raw", toJson(baseRaw, keepDeletedContent = true))
         put("blob_sha", blobSha)
         put("dirty", if (dirty) 1 else 0)
+        put("rev", rev)
+        put("meta_done", metaDone)
     }
 
     private fun Cursor.strOrNull(name: String): String? =
@@ -849,23 +994,25 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
             deleted = getInt(getColumnIndexOrThrow("deleted")) != 0,
             source = strOrNull("source") ?: "manual",
             device = device,
-            idAlgo = Canonicalizer.ID_ALGO,
+            idAlgo = getInt(getColumnIndexOrThrow("id_algo")),
             dirty = getInt(getColumnIndexOrThrow("dirty")) != 0,
             rawJson = raw,
             state = state,
             linkHealth = getInt(getColumnIndexOrThrow("link_status")),
             linkCheckedAt = strOrNull("link_checked_at"),
             linkCode = if (isNull(getColumnIndexOrThrow("link_code"))) null else getInt(getColumnIndexOrThrow("link_code")),
+            rev = getLong(getColumnIndexOrThrow("rev")),
         )
     }
 
-    private fun Folder.toFolderValues(dirty: Boolean) = ContentValues().apply {
+    private fun Folder.toFolderValues(dirty: Boolean, rev: Long) = ContentValues().apply {
         put("id", id)
         put("path", path)
         put("created_at", createdAt)
         put("updated_at", updatedAt)
         put("deleted", if (deleted) 1 else 0)
         put("dirty", if (dirty) 1 else 0)
+        put("rev", rev)
     }
 
     private fun Cursor.toFolder(): Folder {
@@ -877,12 +1024,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
             updatedAt = getString(getColumnIndexOrThrow("updated_at")),
             deleted = getInt(getColumnIndexOrThrow("deleted")) != 0,
             dirty = getInt(getColumnIndexOrThrow("dirty")) != 0,
+            rev = getLong(getColumnIndexOrThrow("rev")),
         )
     }
 
     companion object {
         private const val DB_NAME = "xflow.db"
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 7
         private const val TABLE_ITEMS = "items"
         private const val TABLE_FOLDERS = "folders"
         private const val TABLE_REMOTE_BLOBS = "remote_blobs"
@@ -899,9 +1047,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERS
          * 新增列时这里和建表语句要一起改。
          */
         private const val UI_COLUMNS =
-            "id, canonical_url, url, title, excerpt, cover, favicon, tags, collections, " +
+            "id, id_algo, canonical_url, url, title, excerpt, cover, favicon, tags, collections, " +
                 "created_at, updated_at, deleted, source, device, '' AS raw, blob_sha, dirty, meta_done, " +
-                "favorite, read, note, state_json, link_status, link_checked_at, link_code"
+                "favorite, read, note, state_json, link_status, link_checked_at, link_code, rev"
     }
 }
 
@@ -1003,9 +1151,15 @@ internal fun itemFilterFor(
             .trimEnd('/')
         if (rawHost.isNotBlank()) {
             val host = escapeLikeLiteral(rawHost)
-            where.append(" AND (url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\')")
-            args += "%://$host%"
-            args += "%://%.$host%"
+            // 域名后必须是结尾 / : ? /，不能用 `%://github.com%`（会命中 github.com.evil.com）
+            val patterns = listOf(
+                "%://$host", "%://$host/%", "%://$host:%", "%://$host?%",
+                "%://%.$host", "%://%.$host/%", "%://%.$host:%", "%://%.$host?%",
+            )
+            where.append(" AND (")
+                .append(patterns.joinToString(" OR ") { "url LIKE ? ESCAPE '\\'" })
+                .append(")")
+            args += patterns
         }
     }
     if (untagged) {

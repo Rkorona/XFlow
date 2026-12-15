@@ -215,24 +215,41 @@ async function doFlush() {
   const gh = new GitHub(config);
 
   try {
-    const toPush = [];
-    let unchanged = 0;
-
-    for (const incoming of pending) {
-      const path = repoPath(incoming.id);
-      const existing = await retrying(() => gh.readItem(path));
-      if (!existing) {
-        toPush.push({ path, item: incoming });
-        continue;
+    // 每次（包括冲突重试）都重新读远端 + 合并，不能拿第一次的旧快照覆盖别人的提交。
+    const resolveEntries = async () => {
+      const toPush = [];
+      let unchanged = 0;
+      const readRef = await gh.resolveExistingBranch();
+      for (const incoming of pending) {
+        const path = repoPath(incoming.id);
+        const existing = await retrying(() => gh.readItem(path, readRef));
+        if (!existing) {
+          toPush.push({ path, item: incoming });
+          continue;
+        }
+        const { item: merged, changed } = mergeItem(existing, incoming);
+        if (changed) toPush.push({ path, item: merged });
+        else unchanged += 1; // 什么都没变就不要产生 commit（ADR D7）
       }
-      const { item: merged, changed } = mergeItem(existing, incoming);
-      if (changed) toPush.push({ path, item: merged });
-      else unchanged += 1; // 什么都没变就不要产生 commit（ADR D7）
-    }
+      return { toPush, unchanged };
+    };
 
-    if (toPush.length) {
-      await gh.pushItems(toPush, `xflow: ${toPush.length} item(s) from ${config.device || 'extension'}`);
+    let built = await resolveEntries();
+    let pushedCount = 0;
+    if (built.toPush.length) {
+      const result = await gh.pushItems(
+        built.toPush,
+        `xflow: ${built.toPush.length} item(s) from ${config.device || 'extension'}`,
+        {
+          refresh: async () => {
+            built = await resolveEntries();
+            return built.toPush;
+          },
+        },
+      );
+      pushedCount = result.count;
     }
+    const unchanged = built.unchanged;
 
     // 只移除"这一轮处理过、且期间没被重新入队"的条目。
     // 旧写法直接 writePending([])，会把 flush 期间新收藏的那条一起清掉（条目就丢了）。
@@ -244,7 +261,7 @@ async function doFlush() {
     });
 
     await clearLastError();
-    return { pushed: toPush.length, unchanged, total: pending.length };
+    return { pushed: pushedCount, unchanged, total: pending.length };
   } catch (error) {
     // 失败要留痕：条目还在队列里，下次重试；原因写下来给选项页看
     await recordError(error);

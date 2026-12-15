@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,11 +73,12 @@ internal fun BrokenLinksScreen(
     onBack: () -> Unit,
     onOpenItem: (String) -> Unit,
 ) {
-    val allItems by vm.items.collectAsStateWithLifecycle()
+    val allItems by vm.linkItems.collectAsStateWithLifecycle()
     val checking by vm.linkChecking.collectAsStateWithLifecycle()
     val progress by vm.linkCheckProgress.collectAsStateWithLifecycle()
 
     var filter by remember { mutableStateOf(BrokenFilter.ALL) }
+    LaunchedEffect(Unit) { vm.reloadLinkItems() }
 
     val brokenCount = remember(allItems) {
         allItems.count { it.linkHealth == LinkHealth.BROKEN.code }

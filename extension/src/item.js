@@ -274,7 +274,10 @@ function carryUnknownState(raw, into) {
   for (const [key, value] of Object.entries(raw)) {
     // `state` 本身不是 state 的子键（有人会直接把整条 item 传进来）
     if (key === 'state' || STATE_KEYS.has(key)) continue;
-    if (!(key in into)) into[key] = value;
+    // 同键冲突按稳定序列化字典序取大者：两端合并结果必须一致，不能先到先得。
+    if (!(key in into) || stableStringify(value) > stableStringify(into[key])) {
+      into[key] = value;
+    }
   }
   return into;
 }
