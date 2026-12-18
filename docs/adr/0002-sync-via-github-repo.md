@@ -45,8 +45,10 @@ tags / collections / created_at / updated_at / deleted / source / device / extra
 - **未知字段必须原样写回**。`Item.toJson` 在入库时的原始 JSON 上原地改已知字段，
   就是为了这条：否则新端加的字段会被旧端静默抹掉。
 - `source` 是自由字符串（现状 `ext-chrome | ext-firefox | ext | share-android |
-  manual | import`），只用于排查，不参与任何判定。
-- `extra` 是入口私有字段（`highlight` / `scroll` / `lang` …），其它端原样保留。
+  manual | import | legacy`），只用于排查，不参与任何判定；`legacy` 只用于修复过旧数据里
+  被整段 JSON 污染的 source。
+- `extra` 是入口私有字段（`scroll` / `lang` …），其它端原样保留。旧扩展写的
+  `extra.highlight` 仍兼容读取并迁移成 `state.highlights`，但新写入不再产生它。
 
 ### D3 — 身份：由 canonical URL 派生，规则版本化
 
@@ -96,13 +98,19 @@ id = lowercase(hex(sha256(canonical_url)))[0:12]
 
 ### D5 — 同步：乐观并发 + 批量提交
 
-- **拉取**：带 `If-None-Match` 读 head ref，304 即无变化且**不计配额**；首次用 zipball。
+- **拉取**：带 `If-None-Match` 读 head ref，304 即无变化且**不计配额**；首次同步、
+  tree 被截断、本地没有 remote blob 快照、或变更文件超过 20 个时用 zipball 全量，
+  其余走 tree + 逐 blob。读不懂的远端条目/收藏夹注册表不确认 `sync.etag`（ADR 0011 D11.2）。
 - **推送**：新建 tree（文件内容内联，不需要逐个建 blob）→ commit → 更新 ref。
-  改 1 条和改 100 条同样是 3 个内容创建请求。
+  改 1 条和改 100 条同样是 3 个内容创建请求；成功后按本地 `rev` 只清仍未变化的 `dirty`，
+  推送期间用户刚做的编辑不会被误清。
 - **冲突**：更新 ref 返回 422/409 说明另一设备期间推过，最多重试 5 次并指数退避；
-  重试时按 `(id, updated_at)` 重新判定本地改动是否还有效。
+  重试前先重拉并按 LWW/字段级 LWW 重新合并（含 `collections.json`），再判定本地改动是否还有效。
+- **初始化**：空仓库先用 Contents API 写初始 `README.md` 建第一个 commit；配置的分支不存在
+  时从默认分支建 ref，仓库有历史但分支缺失则先拉一次再推。
 - **触发**：App 启动、退到后台、最后一次本地改动后 60 秒防抖、WorkManager 15 分钟周期、
-  元数据抓取完成后，以及用户手动下拉刷新/点 sync chip。
+  元数据抓取完成后、分享目标修改已有条目归类后立即安排一次后台同步，以及用户手动下拉
+  刷新/点 sync chip。
   **没有前台自动轮询**（定时器）—— 手动刷新不是轮询，只是让用户不必等下一个时机；
   条件请求 304 也只在上面这些时机里省配额。
 
@@ -116,7 +124,9 @@ id = lowercase(hex(sha256(canonical_url)))[0:12]
   在下次拉取时"复活"该条目。
 - **墓碑只写最小事实**：保留 `schema / id / id_algo / canonical_url / created_at /
   updated_at / device`，标题摘要封面标签全部丢弃（~700B → ~150B），
-  这样翻仓库时一眼能看出它是死的；本地库仍保留完整数据，所以恢复不受影响。
+  这样翻仓库时一眼能看出它是死的；本地库仍保留完整数据（远端墓碑合入时也不清本地正文），
+  所以本机恢复不受影响。另一台设备需要完整正文时从 git 历史恢复（回收站的
+  「从 git 历史恢复全文」/ `restoreFromHistory`）。
 - **不做自动 GC**：没有服务端就无法判断"所有设备都看到了这条删除"。只提供手动清理，
   并用两个条件压风险：只清 `dirty = 0` 的（否则下次推送会把文件建回来）、
   默认只清超过 30 天的（让离线的未推送改动窗口过去）；另有「全部清理」给测试数据

@@ -19,6 +19,7 @@ Android（Kotlin）+ 浏览器扩展（MV3 JS）两端，数据存私有 GitHub 
 npm run test:ext                  # 扩展测试（node --test）
 npm run build:ext                 # → dist/chrome/ 和 dist/firefox/
 python3 tools/gen_spec.py         # 重新生成 docs/spec/canonicalize-v1.{json,tsv}
+./tools/release-box1.sh           # 1 号机 release 构建并拉回 dist/apk/app-release.apk
 ```
 
 Gradle 脚本一律 **Kotlin DSL**（`build.gradle.kts`，含 `app/`）：不要写 `def` / `minifyEnabled false` /
@@ -40,7 +41,7 @@ instabox exec instabox-1 -- 'cd /data/home/XFlow && ANDROID_HOME=/opt/android-sd
 ```
 
 - **代码同步用 `instabox push`，不要为了编个包先 commit+push 到 GitHub 再在 box 里 clone**。
-  仓库 1.6 MB / 353 KiB 压缩，push 秒级；而 clone 路线要给云端 VM 塞 PAT 或私钥
+  仓库很小，push 秒级；而 clone 路线要给云端 VM 塞 PAT 或私钥
   （撞红线 5），还得先把 WIP 提交上去。push 发的是 tracked 文件的**当前工作树内容**，
   未提交改动也带得过去——这正是编包要的。代价是 box 里没有 `.git`：没历史、不能 diff。
 - 需要 box 里有 git 历史（派 reviewer 看 diff、在 box 里提交）时，用 **git bundle**，
@@ -49,6 +50,9 @@ instabox exec instabox-1 -- 'cd /data/home/XFlow && ANDROID_HOME=/opt/android-sd
 - box 里 `compileSdk 37.1` 要 `platforms;android-37.1` + `build-tools;37.0.0`；1 号机已装好，
   box 重建后缺了就用 `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager` 补。
   首次构建要下 Gradle 9.8.2 和依赖，约 2.5 分钟；重跑只剩增量。
+- 发布构建用 `./tools/release-box1.sh [--clean]`：同步代码、把本机 `~/.gradle/gradle.properties`
+  里的 `RELEASE_*` 与 `~/android-sdk/release.jks` 补齐到 box、校验 `apksigner` 后拉回
+  `dist/apk/app-release.apk`；首次运行后重跑无需重复上传签名材料。
 - 扩展端（`npm run test:ext`）在本机跑得动（本机有 node），不必上云。
 
 ## 红线（违反会造成数据损坏，改动前必须读 ADR）
@@ -98,6 +102,8 @@ instabox exec instabox-1 -- 'cd /data/home/XFlow && ANDROID_HOME=/opt/android-sd
 - 中文站点编码：`Content-Type charset` → 前 4KB 内 `<meta charset>` → UTF-8；
   `gb2312`/`gbk` 一律按 GB18030 解码。不要"简化"成只认 UTF-8。
 - 元数据抓取只读响应前 512KB；`og:image` 相对链接必须按重定向后的最终 URL 解析。
+- 元数据抓取默认只允许公网 `http(s)` 地址：`localhost`、内网 IP 及重定向到内网的目标会被
+  `PageFetcher` 拒绝（单测通过 `blockPrivateHosts = false` 放行 MockWebServer）。
 - 测试里的注释不是文档：本项目的单测有逐行读夹具的（见红线 1），改测试断言前先
   确认不是在改"契约"本身。
 - `instabox push` 只发 `git ls-files`：**被 gitignore 的文件也发不过去**，所以

@@ -38,7 +38,8 @@
 ```
 
 - 与书签条目变更合并进同一次 Git Data API commit，不单独消耗推送配额。
-- 冲突解决遵循 `updated_at` LWW（Last-Write-Wins）。
+- 冲突解决按 `folders` 数组逐条记录比较 `updated_at` 做 LWW（Last-Write-Wins），不是整文件覆盖；
+  本地未推送的改动在推送冲突重试前会先与远端重新合并。
 
 ## 4. 内存派生（`deriveFolders`）
 

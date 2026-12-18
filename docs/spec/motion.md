@@ -6,6 +6,8 @@
 
 ## 档位
 
+下面 API 都在 `XFlowMotion.specs` 上。
+
 | API | 底层 | 大致时长 | 用在哪 |
 |---|---|---|---|
 | `spatialFast<T>()` | `fastSpatialSpec()` | ≈250ms，收尾带轻微回弹 | 按压缩放、图标缩放、小范围位移、箭头旋转 |
@@ -30,22 +32,22 @@
 
 - `Screens.kt` 用 `SharedTransitionLayout` 包住根 `AnimatedContent`，通过
   `LocalSharedTransitionScope` / `LocalNavAnimatedVisibilityScope` 下发，组件只写
-  `Modifier.bookmarkSharedElement(itemId, Favicon|Title|Cover)`。
+  `Modifier.bookmarkSharedElement(itemId, BookmarkSharedElementKey.Element.Favicon|Title|Cover)`。
 - 图标用 `sharedElement`；标题用 `sharedBounds` + `ResizeMode.scaleToBounds(FillWidth)`
   （字号不同，等比缩放比两个标题交叉淡入自然）。
 - 网格卡片的封面块与详情页大封面也是 `sharedBounds`（元素 `Cover`）：网格侧是 16:9 图块，
   详情侧是高度固定的大封面，比例差交给 `ResizeMode.scaleToBounds(FillWidth)`；
   封面块从卡片顶部「长」进详情页顶部。列表行没有封面，从列表进详情时不参与配对，
   图标 / 标题照常动。
-- 目标端必须有同一个 key 的落点：详情页「网页信息」卡片的图标 + 标题 + 顶部大封面。
+- 目标端必须有同一个 key 的落点：详情页顶部 Hero 大封面上的 Favicon + 标题 + 封面。
 - 没有根作用域（preview）或系统动画缩放为 0 时，该 modifier 原样返回。
 
 ## 列表 ↔ 网格
 
 Compose 的懒加载容器只能补间**位置**，补不了条目**尺寸**：直接换布局就是卡片瞬间
-变大变小。所以先淡出列表主体、再换布局、再淡入（`BookmarkListScreen.switchLayoutMode`），
-尺寸跳变藏在 alpha=0 那一帧；`Modifier.layoutSwitchLayer()` 把 alpha 和 6% 缩放绑在一起，
-给一点"卡片收起来再展开"的尺寸线索。
+变大变小。所以先淡出列表主体、再换布局、再淡入（`BookmarkListScreen.switchLayoutMode` /
+`CollectionScreen.switchLayoutMode`），尺寸跳变藏在 alpha=0 那一帧；`Modifier.layoutSwitchLayer()`
+把 alpha 和 6% 缩放绑在一起，给一点"卡片收起来再展开"的尺寸线索。
 
 两种布局的 item key 前缀不同（`<id>` vs `grid_<id>`），**不要**为了"更连续"强行对齐：
 网格一行装两条，key 语义对不上，对齐只会得到跳帧。连点两个段时取消上一次切换。

@@ -42,7 +42,8 @@ Phase 3 要加：
 - `note` 的 `value: null` 表示"显式清空"，同样按时间戳覆盖旧值；
 - 状态编辑**不推进**条目的 `updated_at`：内容 LWW 与状态 LWW 互不干扰；
 - 合并时逐字段比较 `(at, device)`，相同则值字典序，保证两端算出一致结果；
-- `highlights` 按 `quote` 合并，取较新的那条；排序按 `at` 倒序；
+- `highlights` 按 `quote` 合并，取较新的那条；排序按 `at` 倒序（同 `at` 按 `quote` 升序）；
+- `state` 里不认识的子键原样保留并按确定性规则合并（D2）；
 - 老扩展写的 `extra.highlight` 在 `Item.fromJson` 时迁移成一条 highlight，
   但 `extra` 原样保留（D2）。
 
@@ -53,8 +54,9 @@ Phase 3 要加：
   - 查询列表不读 `raw`，所以状态必须在独立列里；
 - DB 版本 5 迁移时从 `raw` 回填；迁移后第一次同步会把本地较新的状态推到仓库
   （远端可能还没 `state` 字段）。
-- 当前是 DB v6：v6 追加 `link_status` / `link_checked_at` / `link_code` 三列（坏链检查，
-  只存本机，不属于 item state）。
+- 当前是 DB v7：v6 追加 `link_status` / `link_checked_at` / `link_code` 三列（坏链检查，
+  只存本机，不属于 item state）；v7 追加 `items.id_algo`、`items.rev` 与 `folders.rev`（本地
+  乐观并发版本号，用于拉取合并和推送成功清 `dirty` 时避免覆盖并发编辑）。
 
 ### D10.3 — 不做的
 
